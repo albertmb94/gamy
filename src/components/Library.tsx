@@ -4,6 +4,7 @@ import { useStore } from '../store/useStore';
 import { Game, GameType, ScoringTemplate, ScoreCategory } from '../types';
 import { v4 as uuid } from 'uuid';
 import { cn } from '../utils/cn';
+import { coverUrls } from '../utils/covers';
 import { plural } from '../utils/format';
 import { EmptyState } from './EmptyState';
 import { GameImage } from './GameImage';
@@ -375,7 +376,7 @@ function GameDetail({ game, onOpen, onClose }: { game: Game; onOpen: (id: string
   return (
     <ModalOverlay onClick={onClose}>
       <div role="dialog" aria-modal="true" aria-label={game.name} className="modal-panel" onClick={e => e.stopPropagation()}>
-        <div className={cn('relative', game.imageUrl ? 'aspect-[2/1]' : 'h-24')}>
+        <div className={cn('relative', coverUrls(game).length > 0 ? 'aspect-[2/1]' : 'h-24')}>
           <GameImage game={game} bare />
           <button onClick={onClose} aria-label="Cerrar" className="icon-btn absolute left-4 top-4 bg-background"><X className="h-5 w-5" /></button>
           <button

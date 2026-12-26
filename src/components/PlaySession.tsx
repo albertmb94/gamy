@@ -5,6 +5,7 @@ import { PlayerScore } from '../types';
 import { computeTotal, leaders, matchCategories, withScore, type Scores } from '../utils/scoring';
 import { SUPREMACY_TYPES, isDuelPadGame as detectDuelPadGame } from '../utils/duelPad';
 import { cn } from '../utils/cn';
+import { coverUrls } from '../utils/covers';
 import { EmptyState } from './EmptyState';
 import { GameImage } from './GameImage';
 import { PageHeader } from './PageHeader';
@@ -303,7 +304,7 @@ export default function PlaySession() {
   return (
     <div className="space-y-7">
       <div className="space-y-4">
-        <div className={cn('relative -mx-[1.125rem] -mt-[max(1.25rem,env(safe-area-inset-top))] overflow-hidden sm:mx-0 sm:mt-0 sm:rounded-2xl', selectedGame?.imageUrl ? 'h-40 sm:h-56' : 'h-20')}>
+        <div className={cn('relative -mx-[1.125rem] -mt-[max(1.25rem,env(safe-area-inset-top))] overflow-hidden sm:mx-0 sm:mt-0 sm:rounded-2xl', coverUrls(selectedGame).length > 0 ? 'h-40 sm:h-56' : 'h-20')}>
           <GameImage game={selectedGame} bare />
           <button onClick={() => setStep('configure')} aria-label="Volver"
             className="icon-btn absolute left-4 top-[max(1rem,env(safe-area-inset-top))] bg-background">
