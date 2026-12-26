@@ -4,13 +4,17 @@ import { Game } from '../types';
 function hashStr(s: string): number {
   let h = 0;
   for (let i = 0; i < s.length; i++) h = (Math.imul(h, 31) + s.charCodeAt(i)) | 0;
-  return Math.abs(h);
+  // Mezcla final: sin ella, nombres parecidos caen en el mismo color.
+  h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d);
+  return (h ^ (h >>> 13)) >>> 0;
 }
 
 const BOXES = [
   'bg-foreground text-background',
-  'bg-marker text-foreground',
   'bg-[#dfe3da] text-foreground',
+  'bg-[#4a5148] text-background',
+  'bg-[#b7bfb0] text-foreground',
+  'bg-marker text-foreground',
 ];
 
 const initials = (name: string) =>

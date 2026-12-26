@@ -49,7 +49,7 @@ export function Shelves({
                 const extra = expansions?.get(game.id) ?? 0;
                 return (
                   <button key={game.id} onClick={() => onOpen(game.id)} aria-label={`Abrir ${game.name}`}
-                    className="relative block aspect-[11/6] overflow-hidden rounded-t-lg focus-visible:z-10">
+                    className="relative block aspect-[11/6] overflow-hidden rounded-t-lg bg-secondary focus-visible:z-10">
                     <GameImage game={game} />
                     {extra > 0 && (
                       <span className="absolute right-1.5 top-1.5 rounded-md bg-primary px-1.5 text-xs font-bold leading-5 text-primary-foreground"
