@@ -1,141 +1,155 @@
-import { useState } from 'react';
-import { Play, Pause, Trash2, ArrowLeft } from 'lucide-react';
-import { Button } from '../../components/ui/button';
-import { Card, CardContent } from '../../components/ui/card';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { MoreHorizontal } from 'lucide-react';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
+import { ModalOverlay } from '../../components/ui/ModalOverlay';
+import { PageHeader } from '../../components/PageHeader';
+import { EmptyState } from '../../components/EmptyState';
 import { useRemigioStore } from '../../store/useRemigioStore';
-import { sessionPhase, statusLabel } from '../engine';
-import { Scoreboard } from '../components/Scoreboard';
-import { RoundForm } from '../components/RoundForm';
-import { RoundHistory } from '../components/RoundHistory';
-import { RoundPaymentSummary } from '../components/RoundPaymentSummary';
-import { PaymentSummary } from '../components/PaymentSummary';
-import { cn } from '../../utils/cn';
+import { plural, price } from '../../utils/format';
+import { buildSheet, replaySession, sessionPhase } from '../engine';
+import type { RemigioSession as Session } from '../types';
+import { FinalAccounts, RunningAccounts, playsForMoney } from '../components/Accounts';
+import { RoundEntry } from '../components/RoundEntry';
+import { Sheet, SheetGutter } from '../components/Sheet';
+
+/** Con más rondas, las filas se estrechan para no perder de vista el final. */
+const ROOMY_ROUNDS = 6;
+
+function rules(s: Session): string {
+  const stakes = [
+    s.price_per_round > 0 && `ronda ${price(s.price_per_round)}`,
+    s.price_per_game > 0 && `partida ${price(s.price_per_game)}`,
+    s.price_per_reentry > 0 && `reenganche ${price(s.price_per_reentry)}`,
+  ].filter(Boolean).join(', ');
+  return `A ${s.target_score}.${stakes ? ` ${stakes.charAt(0).toUpperCase()}${stakes.slice(1)}` : ' Sin dinero'}`;
+}
 
 export function RemigioSession({ sessionId }: { sessionId: string }) {
-  const { sessions, setStatus, remove, goList } = useRemigioStore();
+  const { sessions, setStatus, remove, goList, goNew, addRound, updateLastRound } = useRemigioStore();
   const session = sessions.find((s) => s.id === sessionId);
+  const [entry, setEntry] = useState<'add' | 'correct' | null>(null);
+  const [menu, setMenu] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const endRef = useRef<HTMLDivElement>(null);
+
+  const sheet = useMemo(() => (session ? buildSheet(session) : []), [session]);
+  const beforeLast = useMemo(
+    () => (session && entry === 'correct' ? replaySession(session, session.rounds.slice(0, -1)) : null),
+    [session, entry],
+  );
+  const playing = !!session && sessionPhase(session) !== 'finished';
+
+  // En una partida larga, lo que importa es la última ronda.
+  useEffect(() => {
+    if (playing && !entry) endRef.current?.scrollIntoView({ block: 'nearest', behavior: 'auto' });
+  }, [playing, entry, sheet.length]);
 
   if (!session) {
     return (
-      <div className="max-w-xl mx-auto space-y-4">
-        <Button variant="ghost" size="icon" onClick={goList} className="rounded-full">
-          <ArrowLeft className="h-4 w-4" />
-        </Button>
-        <Card>
-          <CardContent className="py-6 text-sm text-muted-foreground">La partida no existe.</CardContent>
-        </Card>
+      <div className="space-y-5">
+        <PageHeader title="Partida" onBack={goList} />
+        <EmptyState title="Esta partida ya no existe" />
       </div>
     );
   }
 
   const phase = sessionPhase(session);
-  const isWaiting = phase === 'waiting';
-  const isInProgress = phase === 'in_progress';
   const isPaused = phase === 'paused';
-  const isFinished = phase === 'finished';
+  const roundCount = session.rounds.length;
+  const last = session.rounds[roundCount - 1];
+  const winner = session.players.find((p) => p.id === session.winner_id);
 
-  const handleDelete = () => setConfirmDelete(true);
-  const confirmDeleteNow = () => {
-    remove(session.id);
-    setConfirmDelete(false);
-  };
+  if (entry === 'correct' && beforeLast && last) {
+    return (
+      <RoundEntry
+        base={beforeLast}
+        initial={Object.fromEntries(last.scores.map((s) => [s.game_player_id, String(s.points)]))}
+        title={`Corregir ronda ${last.round_number}`}
+        submitLabel="Guardar corrección"
+        onCancel={() => setEntry(null)}
+        onSubmit={(points, winnerId) => { updateLastRound(session.id, points, winnerId); setEntry(null); }}
+      />
+    );
+  }
+  if (entry === 'add') {
+    return (
+      <RoundEntry
+        base={session}
+        title={`Ronda ${roundCount + 1}`}
+        submitLabel="Cerrar ronda"
+        onCancel={() => setEntry(null)}
+        onSubmit={(points, winnerId) => { addRound(session.id, points, winnerId); setEntry(null); }}
+      />
+    );
+  }
+
+  const money = playsForMoney(session);
+  const canCorrect = roundCount > 0;
+  const close = (action: () => void) => () => { setMenu(false); action(); };
 
   return (
-    <div className="space-y-5">
-      <div className="flex items-center justify-between flex-wrap gap-3">
-        <div className="flex items-center gap-3 min-w-0">
-          <Button variant="ghost" size="icon" onClick={goList} className="rounded-full shrink-0">
-            <ArrowLeft className="h-4 w-4" />
-          </Button>
-          <div className="min-w-0">
-            <h2 className="text-xl font-extrabold tracking-tight truncate">{session.name}</h2>
-            <div className="flex items-center gap-2 mt-1">
-              <span className={cn(
-                'text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full',
-                isFinished ? 'bg-secondary text-muted-foreground' : isInProgress ? 'bg-green-100 text-green-700' : 'bg-amber-100 text-amber-700'
-              )}>
-                {statusLabel(sessionPhase(session))}
-              </span>
-              <span className="text-xs text-muted-foreground">
-                {session.players.length} jugadores · Objetivo {session.target_score}
-              </span>
-            </div>
-          </div>
-        </div>
+    <div className="flex min-h-full flex-col">
+      <PageHeader
+        title={winner ? `Gana ${winner.guest_name}` : session.name}
+        subtitle={winner ? `${plural(roundCount, 'ronda', 'rondas')}, ${plural(winner.current_score, 'punto', 'puntos')}. ${session.name}` : rules(session)}
+        onBack={goList}
+        action={<button onClick={() => setMenu(true)} aria-label="Opciones de la partida" className="icon-btn"><MoreHorizontal className="h-6 w-6" strokeWidth={2.6} /></button>}
+      />
 
-        <div className="flex gap-2">
-          {isWaiting && (
-            <Button onClick={() => setStatus(session.id, 'in_progress')} className="rounded-full">
-              <Play className="h-4 w-4" />
-              Iniciar
-            </Button>
+      <div className="mb-6 mt-5 space-y-6">
+        <Sheet players={session.players} rows={sheet} dense={winner ? roundCount > 3 : roundCount > ROOMY_ROUNDS}>
+          {playing && (
+            <>
+              <SheetGutter>{roundCount + 1}</SheetGutter>
+              {session.players.map((p) => (
+                <div key={p.id} className="flex h-[3.25rem] items-center justify-center border-t border-border">
+                  {p.status === 'active' && <span className="mx-1 h-10 w-full max-w-[4.125rem] rounded-lg bg-secondary" />}
+                </div>
+              ))}
+              {money && roundCount > 0 && <RunningAccounts session={session} />}
+            </>
           )}
-          {isInProgress && (
-            <Button variant="outline" onClick={() => setStatus(session.id, 'paused')} className="rounded-full">
-              <Pause className="h-4 w-4" />
-              Pausar
-            </Button>
-          )}
-          {isPaused && (
-            <Button onClick={() => setStatus(session.id, 'in_progress')} className="rounded-full">
-              <Play className="h-4 w-4" />
-              Reanudar
-            </Button>
-          )}
-          {!isFinished && (
-            <Button variant="outline" size="icon" onClick={handleDelete} className="rounded-full" title="Cancelar partida">
-              <Trash2 className="h-4 w-4" />
-            </Button>
-          )}
-        </div>
+        </Sheet>
+        {!playing && money && <FinalAccounts session={session} />}
       </div>
 
-      {isPaused && (
-        <div className="glass-card p-3 border-amber-200">
-          <p className="text-sm text-amber-700 font-medium">Partida pausada. Reanúdala cuando quieras para seguir jugando.</p>
-        </div>
+      <div ref={endRef} />
+      <div className="sticky bottom-0 z-20 -mx-[1.125rem] mt-auto bg-background px-[1.125rem] pb-[calc(1.25rem+env(safe-area-inset-bottom))] pt-2">
+        {phase === 'finished' ? (
+          <div className="flex gap-2">
+            <button onClick={goNew} className="btn btn-lg btn-primary flex-1 px-3">Partida nueva</button>
+            {canCorrect && <button onClick={() => setEntry('correct')} className="btn btn-lg btn-secondary flex-1 px-3">Corregir ronda {last.round_number}</button>}
+          </div>
+        ) : isPaused ? (
+          <button onClick={() => setStatus(session.id, 'in_progress')} className="btn btn-lg btn-marker w-full">Reanudar partida</button>
+        ) : (
+          <button onClick={() => setEntry('add')} className="btn btn-lg btn-primary w-full">Apuntar ronda {roundCount + 1}</button>
+        )}
+      </div>
+
+      {menu && (
+        <ModalOverlay onClick={() => setMenu(false)} top>
+          <div role="dialog" aria-modal="true" aria-label="Opciones de la partida" className="modal-panel space-y-2 p-5" onClick={(e) => e.stopPropagation()}>
+            {winner && <p className="pb-2 text-base text-muted-foreground">{rules(session)}</p>}
+            {canCorrect && (
+              <button onClick={close(() => setEntry('correct'))} className="btn btn-lg btn-secondary w-full">Corregir ronda {last.round_number}</button>
+            )}
+            {phase === 'in_progress' && (
+              <button onClick={close(() => setStatus(session.id, 'paused'))} className="btn btn-lg btn-secondary w-full">Pausar partida</button>
+            )}
+            <button onClick={close(() => setConfirmDelete(true))} className="btn btn-lg btn-danger w-full">Eliminar partida</button>
+            <button onClick={() => setMenu(false)} className="btn btn-lg w-full">Cerrar</button>
+          </div>
+        </ModalOverlay>
       )}
-
-      <Scoreboard session={session} />
-
-      {isInProgress && session.rounds.length > 0 && <RoundPaymentSummary session={session} />}
-
-      {isInProgress && <RoundForm session={session} />}
-
-      {session.rounds.length > 0 && <RoundHistory session={session} />}
-
-      {isFinished && <PaymentSummary session={session} />}
-
-      <div className="glass-card overflow-hidden">
-        <div className="px-4 py-2.5 border-b border-border">
-          <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Configuración de pagos</h3>
-        </div>
-        <div className="grid grid-cols-3 divide-x divide-border">
-          <div className="text-center py-3">
-            <p className="text-[10px] text-muted-foreground">Por ronda</p>
-            <p className="text-sm font-bold tabular-nums">{session.price_per_round}€</p>
-          </div>
-          <div className="text-center py-3">
-            <p className="text-[10px] text-muted-foreground">Por partida</p>
-            <p className="text-sm font-bold tabular-nums">{session.price_per_game}€</p>
-          </div>
-          <div className="text-center py-3">
-            <p className="text-[10px] text-muted-foreground">Reenganche</p>
-            <p className="text-sm font-bold tabular-nums">{session.price_per_reentry}€</p>
-          </div>
-        </div>
-      </div>
 
       <ConfirmDialog
         open={confirmDelete}
-        title="Cancelar partida"
-        description="¿Estás seguro de que quieres cancelar y eliminar esta partida? Esta acción no se puede deshacer."
-        confirmText="Sí, cancelar partida"
-        cancelText="No, volver"
+        title="Eliminar partida"
+        description={`Se borrarán «${session.name}», sus rondas y sus cuentas. Esta acción no se puede deshacer.`}
+        confirmText="Eliminar"
         destructive
-        onConfirm={confirmDeleteNow}
+        onConfirm={() => { setConfirmDelete(false); remove(session.id); }}
         onCancel={() => setConfirmDelete(false)}
       />
     </div>

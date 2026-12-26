@@ -274,19 +274,92 @@ export function replaySession(
   session: RemigioSession,
   rounds: RemigioSession['rounds'],
 ): RemigioSession {
-  let rebuilt = getInitialSessionState(session);
-  for (const round of rounds) {
-    const points = round.scores.map((s) => ({
-      playerId: s.game_player_id,
-      points: s.points,
-    }));
-    rebuilt = applyRound(rebuilt, points, {
-      preferredWinnerId: round.winner_id,
-      roundId: round.id,
-      completedAt: round.completed_at,
-    });
+  return rounds.reduce(replayRound, getInitialSessionState(session));
+}
+
+/** Vuelve a aplicar una ronda ya registrada, con su identidad y desempate. */
+function replayRound(session: RemigioSession, round: RemigioSession['rounds'][number]): RemigioSession {
+  return applyRound(
+    session,
+    round.scores.map((s) => ({ playerId: s.game_player_id, points: s.points })),
+    { preferredWinnerId: round.winner_id, roundId: round.id, completedAt: round.completed_at },
+  );
+}
+
+export interface SheetCell {
+  points: number;
+  /** Acumulado tras la ronda (ya corregido si hubo reenganche). */
+  total: number;
+  /** Puntos con los que se pasó del objetivo, si se reenganchó. */
+  reentryFrom?: number;
+  won: boolean;
+}
+
+export interface SheetRow {
+  id: string;
+  number: number;
+  /** Por id de jugador; sin entrada = no jugó esa ronda. */
+  cells: Record<string, SheetCell>;
+}
+
+/** Celdas de una ronda comparando la partida antes y después de aplicarla. */
+export function sheetRow(before: RemigioSession, after: RemigioSession): SheetRow {
+  const round = after.rounds[after.rounds.length - 1];
+  const cells: Record<string, SheetCell> = {};
+  for (const { game_player_id: id, points } of round.scores) {
+    const prev = before.players.find((p) => p.id === id);
+    const next = after.players.find((p) => p.id === id);
+    if (!prev || !next) continue;
+    cells[id] = {
+      points,
+      total: next.current_score,
+      reentryFrom: next.reentry_count > prev.reentry_count ? prev.current_score + points : undefined,
+      won: round.winner_id === id,
+    };
   }
-  return rebuilt;
+  return { id: round.id, number: round.round_number, cells };
+}
+
+/**
+ * La hoja de la partida, ronda a ronda. La sesión solo guarda el marcador
+ * final, así que los acumulados intermedios se obtienen repitiendo la partida.
+ */
+export function buildSheet(session: RemigioSession): SheetRow[] {
+  const rows: SheetRow[] = [];
+  let state = getInitialSessionState(session);
+  for (const round of session.rounds) {
+    const next = replayRound(state, round);
+    if (next === state) continue;
+    rows.push(sheetRow(state, next));
+    state = next;
+  }
+  return rows;
+}
+
+export interface RemigioAccount {
+  roundsWon: number;
+  roundsLost: number;
+  game: number;
+  reentries: number;
+  total: number;
+}
+
+/** Desglose en euros de un jugador; `total` coincide con `getBalance`. */
+export function getAccount(session: RemigioSession, playerId: string): RemigioAccount {
+  const net = (match: (t: RemigioTransaction) => boolean) =>
+    cents(
+      session.transactions.filter(match).reduce((sum, t) => {
+        if (t.recipient_id === playerId) return sum + (t.amount || 0);
+        return t.game_player_id === playerId ? sum - (t.amount || 0) : sum;
+      }, 0),
+    );
+  return {
+    roundsWon: net((t) => t.type === 'round_payment' && t.recipient_id === playerId),
+    roundsLost: net((t) => t.type === 'round_payment' && t.recipient_id !== playerId),
+    game: net((t) => t.type === 'game_payment'),
+    reentries: net((t) => t.type === 'reentry_payment'),
+    total: getBalance(session, playerId),
+  };
 }
 
 /**
@@ -297,53 +370,18 @@ export function replaySession(
 export function editLastRound(
   prev: RemigioSession,
   newPoints: { playerId: string; points: number }[],
+  winnerId?: string,
 ): RemigioSession {
   if (prev.rounds.length === 0) return clone(prev);
   const last = prev.rounds[prev.rounds.length - 1];
   const rebuilt = replaySession(prev, prev.rounds.slice(0, -1));
   const next = applyRound(rebuilt, newPoints, {
-    preferredWinnerId: last.winner_id,
+    preferredWinnerId: winnerId ?? last.winner_id,
     roundId: last.id,
     completedAt: last.completed_at,
   });
   // Corregir una ronda no reanuda por sí solo una partida pausada.
   return prev.status === 'paused' && next.status !== 'finished' ? { ...next, status: 'paused' } : next;
-}
-
-export interface RemigioRoundSummaryRow {
-  player: RemigioPlayer;
-  paid: number;
-  received: number;
-  net: number;
-}
-
-export function getRoundSummary(
-  session: RemigioSession,
-  roundNumber: number,
-): RemigioRoundSummaryRow[] {
-  const round = session.rounds.find((r) => r.round_number === roundNumber);
-  if (!round) return [];
-
-  const roundTx = session.transactions.filter(
-    (t) => t.type === 'round_payment' && t.round_number === roundNumber,
-  );
-  const pricePerRound = session.price_per_round || 0;
-
-  return session.players.map((player) => {
-    const paid = roundTx
-      .filter((t) => t.game_player_id === player.id)
-      .reduce((sum, t) => sum + (t.amount || 0), 0);
-    const received = roundTx
-      .filter((t) => t.recipient_id === player.id)
-      .reduce((sum, t) => sum + (t.amount || 0), 0);
-    const isWinner = round.winner_id === player.id;
-    if (isWinner) {
-      const losersCount = round.scores.filter((s) => s.game_player_id !== player.id).length;
-      const won = cents(losersCount * pricePerRound);
-      return { player, paid: 0, received: won, net: won };
-    }
-    return { player, paid, received, net: received - paid };
-  });
 }
 
 export function transactionLabel(t: RemigioTransaction): string {

@@ -1,6 +1,5 @@
 import { cn } from '../utils/cn';
 import { Game } from '../types';
-import { gameEmoji } from '../utils/gameVisuals';
 
 function hashStr(s: string): number {
   let h = 0;
@@ -8,49 +7,35 @@ function hashStr(s: string): number {
   return Math.abs(h);
 }
 
-/**
- * Portada generada para juegos sin imagen. Estética tipo reproductor:
- * esquinas muy redondeadas (2xl), paleta neutra y textura sutil.
- * `compact` para miniaturas; `large` para cabeceras a pantalla completa.
- */
-export function GameCover({
-  game,
-  compact = false,
-  large = false,
-  className,
-}: {
-  game: Game;
+const BOXES = [
+  'bg-foreground text-background',
+  'bg-marker text-foreground',
+  'bg-[#dfe3da] text-foreground',
+];
+
+const initials = (name: string) =>
+  name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('');
+
+/** Tapa de caja tipográfica para juegos sin imagen; siempre la misma por juego. */
+export function GameCover({ game, compact = false, bare = false, className }: {
+  game?: Game;
   compact?: boolean;
-  large?: boolean;
+  /** Sin nombre, donde ya se lee al lado. */
+  bare?: boolean;
   className?: string;
 }) {
-  const type = game.types[0] || '';
-  const emoji = gameEmoji(game);
-
+  const name = game?.name ?? '?';
+  const box = BOXES[hashStr(name) % BOXES.length];
   if (compact) {
     return (
-      <div className={cn('w-full h-full flex items-center justify-center bg-gradient-to-br from-zinc-100 to-zinc-200 rounded-xl', className)}>
-        <span className="text-xl">{emoji}</span>
+      <div aria-hidden className={cn('flex h-full w-full items-center justify-center text-base font-extrabold', box, className)}>
+        {initials(name)}
       </div>
     );
   }
-
-  const h = hashStr(game.name || 'x');
-  const angle = 20 + (h % 90);
-  const gap = 9 + (h % 7);
-
   return (
-    <div className={cn('relative w-full h-full overflow-hidden bg-gradient-to-br from-zinc-50 to-zinc-200 rounded-2xl', className)}>
-      <div
-        className="absolute inset-0"
-        style={{ backgroundImage: `repeating-linear-gradient(${angle}deg, rgba(0,0,0,0.04) 0 1px, transparent 1px ${gap}px)` }}
-      />
-      <span className={cn('absolute -right-4 -bottom-6 leading-none opacity-[0.07] select-none', large ? 'text-[10rem]' : 'text-[7rem]')}>{emoji}</span>
-      <span className={cn('absolute top-3 left-3', large ? 'text-4xl' : 'text-2xl')}>{emoji}</span>
-      <div className="absolute inset-x-0 bottom-0 p-3 flex flex-col gap-0.5">
-        {type && <span className={cn('uppercase tracking-[0.12em] text-zinc-500 font-bold', large ? 'text-[11px]' : 'text-[9px]')}>{type}</span>}
-        <span className={cn('font-extrabold leading-tight text-zinc-900 line-clamp-2', large ? 'text-2xl' : 'text-sm')}>{game.name}</span>
-      </div>
+    <div aria-hidden className={cn('flex h-full w-full items-end overflow-hidden p-3', box, className)}>
+      {!bare && <span className="line-clamp-2 text-[1.375rem] font-extrabold leading-[1.02] tracking-[-0.035em] [overflow-wrap:anywhere]">{name}</span>}
     </div>
   );
 }

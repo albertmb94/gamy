@@ -1,114 +1,85 @@
-import { useState } from 'react';
-import { PlusCircle, Users, Trophy, Play, Trash2 } from 'lucide-react';
-import { Button } from '../../components/ui/button';
-import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
+import { Plus, Settings } from 'lucide-react';
+import { EmptyState } from '../../components/EmptyState';
+import { PageHeader } from '../../components/PageHeader';
 import { useRemigioStore } from '../../store/useRemigioStore';
-import { sessionPhase, statusLabel } from '../engine';
-import { RemigioSession } from '../types';
-import { cn } from '../../utils/cn';
+import { shortDate } from '../../utils/dates';
+import { plural } from '../../utils/format';
+import { sessionPhase } from '../engine';
+import type { RemigioSession } from '../types';
 
-function SessionCard({ session, onOpen, onDelete }: { session: RemigioSession; onOpen: () => void; onDelete: () => void }) {
-  const finished = sessionPhase(session) === 'finished';
+function ActiveSession({ session, onOpen }: { session: RemigioSession; onOpen: () => void }) {
   const paused = sessionPhase(session) === 'paused';
+  const ahead = [...session.players].sort((a, b) => a.current_score - b.current_score);
   return (
-    <div className="glass-card overflow-hidden text-left animate-slide-up">
-      <div className="flex items-center gap-3 p-4">
-        <div className="w-12 h-12 rounded-xl bg-primary text-primary-foreground flex items-center justify-center shrink-0">
-          <Users className="h-5 w-5" />
-        </div>
-        <div className="flex-1 min-w-0">
-          <p className="text-sm font-bold text-foreground truncate">{session.name}</p>
-          <p className="text-[11px] text-muted-foreground truncate">
-            {session.players.length} jugadores · {session.rounds.length} rondas · objetivo {session.target_score}
-          </p>
-        </div>
-        <span className={cn(
-          'text-[10px] font-bold uppercase tracking-wider px-2 py-1 rounded-full shrink-0',
-          finished ? 'bg-secondary text-muted-foreground' : paused ? 'bg-amber-100 text-amber-700' : 'bg-green-100 text-green-700'
-        )}>
-          {statusLabel(sessionPhase(session))}
+    <button onClick={onOpen} className="panel block w-full p-4 text-left">
+      <span className="flex items-start justify-between gap-3">
+        <span className="min-w-0">
+          <span className="block truncate text-xl font-extrabold tracking-[-0.02em]">{session.name}</span>
+          <span className="text-sm text-muted-foreground">{shortDate(session.created_at)}, {plural(session.rounds.length, 'ronda', 'rondas')}</span>
         </span>
-      </div>
-      <div className="flex items-center justify-end gap-2 px-4 pb-4">
-        <Button variant="ghost" size="icon" onClick={onDelete} title="Eliminar">
-          <Trash2 className="h-4 w-4 text-muted-foreground" />
-        </Button>
-        <Button size="sm" variant={finished ? 'outline' : 'default'} onClick={onOpen} className="rounded-full">
-          {finished ? 'Ver resumen' : paused ? (<><Play className="h-4 w-4" />Reanudar</>) : (<><Play className="h-4 w-4" />Ver</>)}
-        </Button>
-      </div>
-    </div>
+        <span className="mark shrink-0 text-sm">{paused ? 'En pausa' : 'Seguir'}</span>
+      </span>
+      <span className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-base">
+        {ahead.map((p) => (
+          <span key={p.id}>{p.guest_name} <span className="font-extrabold tabular-nums">{p.current_score}</span></span>
+        ))}
+      </span>
+    </button>
   );
 }
 
 export function RemigioList() {
-  const { sessions, goNew, openSession, remove } = useRemigioStore();
-  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
+  const { sessions, goNew, goSettings, openSession } = useRemigioStore();
   const active = sessions.filter((s) => s.status !== 'finished');
   const finished = sessions.filter((s) => s.status === 'finished');
 
-  const handleConfirmDelete = () => {
-    if (pendingDeleteId) remove(pendingDeleteId);
-    setPendingDeleteId(null);
-  };
-
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between gap-4">
-        <div>
-          <h2 className="text-3xl font-extrabold tracking-tight">Partidas</h2>
-          <p className="text-sm text-muted-foreground mt-0.5">Puntuaciones, rondas y pagos.</p>
-        </div>
-        <Button onClick={goNew} className="rounded-full">
-          <PlusCircle className="h-4 w-4" />
-          Nueva
-        </Button>
-      </div>
+    <div className="space-y-6 pb-8">
+      <PageHeader
+        title="Remigio"
+        subtitle={plural(sessions.length, 'partida', 'partidas')}
+        action={
+          <div className="flex gap-2">
+            <button onClick={goSettings} aria-label="Ajustes de remigio" className="icon-btn h-12 w-12"><Settings className="h-5 w-5" /></button>
+            <button onClick={goNew} className="btn btn-marker h-12"><Plus className="h-5 w-5" strokeWidth={2.6} /> Partida</button>
+          </div>
+        }
+      />
 
       {active.length > 0 && (
-        <div className="space-y-3">
-          <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground px-1">Activas</h3>
-          <div className="grid gap-3">
-            {active.map((s) => (
-              <SessionCard key={s.id} session={s} onOpen={() => openSession(s.id)} onDelete={() => setPendingDeleteId(s.id)} />
-            ))}
-          </div>
-        </div>
+        <section className="space-y-3">
+          <h2 className="heading">Sin terminar</h2>
+          {active.map((s) => <ActiveSession key={s.id} session={s} onOpen={() => openSession(s.id)} />)}
+        </section>
       )}
 
       {finished.length > 0 && (
-        <div className="space-y-3">
-          <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground px-1">Finalizadas</h3>
-          <div className="grid gap-3">
-            {finished.map((s) => (
-              <SessionCard key={s.id} session={s} onOpen={() => openSession(s.id)} onDelete={() => setPendingDeleteId(s.id)} />
-            ))}
+        <section>
+          <h2 className="heading mb-2">Terminadas</h2>
+          <div className="divide-y divide-border border-y border-border">
+            {finished.map((s) => {
+              const winner = s.players.find((p) => p.id === s.winner_id);
+              return (
+                <button key={s.id} onClick={() => openSession(s.id)} className="flex w-full items-center justify-between gap-3 py-3 text-left">
+                  <span className="min-w-0">
+                    <span className="block truncate text-base font-bold">{s.name}</span>
+                    <span className="block truncate text-sm text-muted-foreground">
+                      {shortDate(s.created_at)}, {plural(s.players.length, 'jugador', 'jugadores')}, {plural(s.rounds.length, 'ronda', 'rondas')}
+                    </span>
+                  </span>
+                  {winner && <span className="mark max-w-[40%] shrink-0 truncate text-sm">{winner.guest_name}</span>}
+                </button>
+              );
+            })}
           </div>
-        </div>
+        </section>
       )}
 
       {sessions.length === 0 && (
-        <div className="text-center py-16 glass-card">
-          <Trophy className="h-10 w-10 mx-auto mb-3 text-muted-foreground" />
-          <p className="text-foreground font-bold">No hay partidas</p>
-          <p className="text-sm text-muted-foreground mb-4">Crea tu primera partida de Remigio para empezar.</p>
-          <Button onClick={goNew} className="rounded-full">
-            <PlusCircle className="h-4 w-4" />
-            Nueva partida
-          </Button>
-        </div>
+        <EmptyState title="Aún no hay partidas">
+          <button onClick={goNew} className="btn btn-primary mt-2">Empezar la primera</button>
+        </EmptyState>
       )}
-
-      <ConfirmDialog
-        open={pendingDeleteId !== null}
-        title="Eliminar partida"
-        description="¿Estás seguro de que quieres eliminar esta partida? Esta acción no se puede deshacer."
-        confirmText="Eliminar"
-        cancelText="Cancelar"
-        destructive
-        onConfirm={handleConfirmDelete}
-        onCancel={() => setPendingDeleteId(null)}
-      />
     </div>
   );
 }

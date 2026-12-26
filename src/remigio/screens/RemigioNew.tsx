@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { Plus, Minus, Settings as SettingsIcon, ArrowLeft } from 'lucide-react';
+import { Plus, Minus, Settings } from 'lucide-react';
+import { PageHeader } from '../../components/PageHeader';
 import { Button } from '../../components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../../components/ui/card';
 import { Input } from '../../components/ui/input';
 import { Label } from '../../components/ui/label';
 import { useRemigioStore } from '../../store/useRemigioStore';
@@ -59,87 +59,74 @@ export function RemigioNew() {
   };
 
   return (
-    <div className="max-w-2xl mx-auto space-y-5">
-      <div className="flex items-center justify-between gap-2">
-        <Button variant="ghost" size="icon" onClick={goList} className="rounded-full">
-          <ArrowLeft className="h-4 w-4" />
-        </Button>
-        <Button variant="outline" size="sm" onClick={goSettings} className="rounded-full">
-          <SettingsIcon className="h-4 w-4" />
-          Ajustes
-        </Button>
-      </div>
+    <div className="space-y-6 pb-[calc(1.75rem+env(safe-area-inset-bottom))]">
+      <PageHeader title="Partida nueva" onBack={goList}
+        action={<button onClick={goSettings} aria-label="Valores por defecto" className="icon-btn"><Settings className="h-5 w-5" /></button>} />
 
-      <form onSubmit={handleSubmit} className="space-y-5">
-        <Card className="overflow-hidden">
-          <CardHeader className="pb-3">
-            <CardTitle>Configuración</CardTitle>
-            <CardDescription>Define las reglas y los precios de la partida.</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4">
+      <form onSubmit={handleSubmit} className="space-y-8">
+        <section className="space-y-4">
+          <div>
+            <h2 className="heading">Reglas y precios</h2>
+            <p className="text-base text-muted-foreground">Pon 0 € en lo que no juguéis con dinero.</p>
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="name">Nombre de la partida</Label>
+            <Input id="name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Ej: Partida del sábado" />
+          </div>
+          <div className="grid grid-cols-2 gap-4">
             <div className="space-y-2">
-              <Label htmlFor="name">Nombre de la partida</Label>
-              <Input id="name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Ej: Partida del sábado" />
+              <Label htmlFor="maxPlayers">Máx. jugadores</Label>
+              <IntegerField id="maxPlayers" min={REMIGIO_MIN_PLAYERS} max={REMIGIO_MAX_PLAYERS}
+                value={maxPlayers}
+                onCommit={(n) => setMaxPlayers(Math.min(REMIGIO_MAX_PLAYERS, Math.max(REMIGIO_MIN_PLAYERS, n)))} />
             </div>
-            <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-2">
-                <Label htmlFor="maxPlayers">Máx. jugadores</Label>
-                <IntegerField id="maxPlayers" min={REMIGIO_MIN_PLAYERS} max={REMIGIO_MAX_PLAYERS}
-                  value={maxPlayers}
-                  onCommit={(n) => setMaxPlayers(Math.min(REMIGIO_MAX_PLAYERS, Math.max(REMIGIO_MIN_PLAYERS, n)))} />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="targetScore">Puntos objetivo</Label>
-                <IntegerField id="targetScore" min={1} value={targetScore}
-                  onCommit={(n) => { if (n > 0) setTargetScore(n); }} />
-              </div>
+            <div className="space-y-2">
+              <Label htmlFor="targetScore">Puntos objetivo</Label>
+              <IntegerField id="targetScore" min={1} value={targetScore}
+                onCommit={(n) => { if (n > 0) setTargetScore(n); }} />
             </div>
-            <div className="grid grid-cols-3 gap-3">
-              <div className="space-y-2">
-                <Label htmlFor="ppr">€ por ronda</Label>
-                <MoneyField id="ppr" value={pricePerRound} onCommit={setPricePerRound} />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="ppg">€ por partida</Label>
-                <MoneyField id="ppg" value={pricePerGame} onCommit={setPricePerGame} />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="ppre">€ reenganche</Label>
-                <MoneyField id="ppre" value={pricePerReentry} onCommit={setPricePerReentry} />
-              </div>
+          </div>
+          <div className="grid grid-cols-3 gap-3">
+            <div className="space-y-2">
+              <Label htmlFor="ppr">€ por ronda</Label>
+              <MoneyField id="ppr" value={pricePerRound} onCommit={setPricePerRound} />
             </div>
-          </CardContent>
-        </Card>
+            <div className="space-y-2">
+              <Label htmlFor="ppg">€ por partida</Label>
+              <MoneyField id="ppg" value={pricePerGame} onCommit={setPricePerGame} />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="ppre">€ reenganche</Label>
+              <MoneyField id="ppre" value={pricePerReentry} onCommit={setPricePerReentry} />
+            </div>
+          </div>
+        </section>
 
-        <Card className="overflow-hidden">
-          <CardHeader className="pb-3">
-            <CardTitle>Jugadores</CardTitle>
-            <CardDescription>Añade los nombres de los jugadores.</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            {names.map((n, i) => (
-              <div key={i} className="space-y-1.5">
-                <Label htmlFor={`player-${i}`} className="text-xs">Jugador {i + 1}</Label>
-                <Input id={`player-${i}`} value={n} onChange={(e) => setNameAt(i, e.target.value)} placeholder={`Nombre del jugador ${i + 1}`} required={i < 2} />
-              </div>
-            ))}
-            <div className="flex gap-2 pt-2">
-              <Button type="button" variant="outline" size="sm" onClick={removePlayer} disabled={names.length <= 2} className="rounded-full">
-                <Minus className="h-4 w-4" />
-                Quitar
-              </Button>
-              <Button type="button" variant="outline" size="sm" onClick={addPlayer} disabled={names.length >= 8} className="rounded-full">
-                <Plus className="h-4 w-4" />
-                Añadir
-              </Button>
+        <section className="space-y-4">
+          <div>
+            <h2 className="heading">Jugadores</h2>
+            <p className="text-base text-muted-foreground">De 2 a 8, en el orden en que os sentáis.</p>
+          </div>
+          {names.map((n, i) => (
+            <div key={i} className="space-y-1.5">
+              <Label htmlFor={`player-${i}`}>Jugador {i + 1}</Label>
+              <Input id={`player-${i}`} value={n} onChange={(e) => setNameAt(i, e.target.value)} placeholder={`Nombre del jugador ${i + 1}`} required={i < 2} />
             </div>
-          </CardContent>
-        </Card>
+          ))}
+          <div className="flex gap-2 pt-2">
+            <Button type="button" variant="outline" onClick={removePlayer} disabled={names.length <= 2}>
+              <Minus className="h-5 w-5" />
+              Quitar
+            </Button>
+            <Button type="button" variant="outline" onClick={addPlayer} disabled={names.length >= 8}>
+              <Plus className="h-5 w-5" />
+              Añadir
+            </Button>
+          </div>
+        </section>
 
-        <div className="flex items-center justify-end gap-3">
-          {error && <span className="text-xs font-semibold text-destructive">{error}</span>}
-          <Button type="submit" size="lg" className="rounded-full">Crear Partida</Button>
-        </div>
+        {error && <p role="alert" className="text-base font-semibold text-destructive">{error}</p>}
+        <Button type="submit" size="lg" className="w-full">Empezar partida</Button>
       </form>
     </div>
   );

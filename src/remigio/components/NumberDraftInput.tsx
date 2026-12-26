@@ -21,7 +21,7 @@ interface BaseProps {
  *
  * Comportamiento ("mostrar vacío si 0"):
  * - Si el valor confirmado es 0 y el campo no está en edición, se muestra
- *   vacío con placeholder (p. ej. "0.00").
+ *   vacío con placeholder (p. ej. "0,00").
  * - Mientras se edita se conserva el texto tal cual (draft), permitiendo
  *   ".", "0.", "12." sin que el cursor salte.
  * - El valor numérico confirmado se propaga al padre en cada cambio válido
@@ -52,7 +52,7 @@ export function MoneyField({
       min={0}
       step="0.01"
       inputMode="decimal"
-      placeholder="0.00"
+      placeholder="0,00"
       {...rest}
       value={display}
       onFocus={(e) => {

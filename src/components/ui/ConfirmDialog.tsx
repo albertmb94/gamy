@@ -39,10 +39,10 @@ export function ConfirmDialog({
 
   return (
     <ModalOverlay onClick={onCancel} top>
-      <div className="modal-panel p-5" onClick={(e) => e.stopPropagation()}>
-        <h2 className="text-lg font-semibold tracking-tight mb-2">{title}</h2>
+      <div role="alertdialog" aria-modal="true" aria-label={title} className="modal-panel p-6" onClick={(e) => e.stopPropagation()}>
+        <h2 className="heading mb-2">{title}</h2>
         {description && (
-          <p className="text-sm text-muted-foreground mb-5">{description}</p>
+          <p className="text-base text-muted-foreground mb-5">{description}</p>
         )}
         <div className="flex justify-end gap-2 pt-2">
           <Button variant="outline" onClick={onCancel}>

@@ -1,291 +1,21 @@
 import { useState, useMemo, useEffect } from 'react';
-import { Search, X, Dices, Check, Crown, Package, Target, Rocket, Award, ArrowLeft } from 'lucide-react';
+import { Search, X, Dices, Check, ArrowLeft } from 'lucide-react';
 import { useStore } from '../store/useStore';
-import { Game, Player, PlayerScore, ScoreCategory } from '../types';
+import { PlayerScore } from '../types';
 import { computeTotal, leaders, matchCategories, withScore, type Scores } from '../utils/scoring';
+import { SUPREMACY_TYPES, isDuelPadGame as detectDuelPadGame } from '../utils/duelPad';
 import { cn } from '../utils/cn';
+import { EmptyState } from './EmptyState';
 import { GameImage } from './GameImage';
-import { ScoreInput } from './ScoreInput';
-import {
-  DUEL_PAD_ROW_LABELS,
-  SUPREMACY_OPTIONS,
-  computeDuelTotal,
-  getDuelPadRowStyle,
-  isDuelPadCategoryKind,
-  isDuelPadGame as detectDuelPadGame,
-} from '../utils/duelPad';
+import { PageHeader } from './PageHeader';
+import { ScoreTable, TotalCell, scoreColumns } from './ScoreTable';
+import { Shelves, countPlays } from './Shelves';
+import { WinnerPicker, type SpecialVictory } from './WinnerPicker';
 
 type PlayStep = 'selectGame' | 'selectPlayers' | 'configure' | 'scoring';
 
-function StepHeader({ title, subtitle, onBack }: { title: string; subtitle?: string; onBack?: () => void }) {
-  return (
-    <div className="flex items-center gap-3 mb-5">
-      {onBack && (
-        <button onClick={onBack} className="w-9 h-9 rounded-full bg-card border border-border flex items-center justify-center text-foreground hover:bg-secondary transition-colors">
-          <ArrowLeft className="h-4 w-4" />
-        </button>
-      )}
-      <div>
-        <h2 className="text-2xl font-extrabold tracking-tight text-foreground">{title}</h2>
-        {subtitle && <p className="text-sm text-muted-foreground">{subtitle}</p>}
-      </div>
-    </div>
-  );
-}
-
-/** Scorepad estilo 7 Wonders Duel. */
-function DuelPadScorepad({
-  game,
-  categories,
-  selectedPlayers,
-  playerScores,
-  onScoreChange,
-}: {
-  game: Game;
-  categories: ScoreCategory[];
-  selectedPlayers: Player[];
-  playerScores: Record<string, Scores>;
-  onScoreChange: (playerId: string, catId: string, value: number | undefined) => void;
-}) {
-  const headerStyle = getDuelPadRowStyle('wonder_header');
-
-  // Con 4+ jugadores en pantallas estrechas la tabla se aplasta: se fuerza un
-  // ancho mínimo por columna y se permite scroll horizontal. Con 2-3 la tabla
-  // cabe sin scroll (col etiqueta ~90px + ~64px por jugador).
-  const tableMinWidth = `${90 + selectedPlayers.length * 64}px`;
-
-  return (
-    <div className="glass-card overflow-hidden">
-      <div className="overflow-x-auto">
-        <div style={{ minWidth: tableMinWidth }}>
-      <div
-        className="grid items-stretch border-b-2 border-black/40"
-        style={{
-          backgroundColor: headerStyle.bg,
-          color: '#FFFFFF',
-          gridTemplateColumns: `minmax(0, 1.6fr) repeat(${selectedPlayers.length}, minmax(0, 1fr))`,
-        }}
-      >
-        <div className="flex items-center justify-center py-3 px-2">
-          <Award className="h-5 w-5 mr-1" />
-          <span className="text-xs font-bold uppercase tracking-wider">
-            {game.name}
-          </span>
-        </div>
-        {selectedPlayers.map(p => (
-          <div key={p.id} className="flex flex-col items-center justify-center py-3 px-1 border-l border-white/20">
-            <div className="w-7 h-7 rounded-full flex items-center justify-center text-white text-xs font-bold mb-1"
-              style={{ backgroundColor: p.color }}>
-              {p.name.charAt(0).toUpperCase()}
-            </div>
-            <span className="text-[11px] font-bold truncate max-w-full">{p.name}</span>
-          </div>
-        ))}
-      </div>
-
-      {categories.map(cat => {
-        const meta = cat.metadata;
-        if (!meta || !isDuelPadCategoryKind(meta)) {
-          return (
-            <div
-              key={cat.id}
-              className="grid items-stretch border-b border-black/10 last:border-b-0"
-              style={{ gridTemplateColumns: `minmax(0, 1.6fr) repeat(${selectedPlayers.length}, minmax(0, 1fr))` }}
-            >
-              <div className="flex items-center gap-2 py-2 px-3 bg-secondary text-foreground">
-                <span className="text-[10px] font-bold uppercase tracking-wider truncate">{cat.name}</span>
-              </div>
-              {selectedPlayers.map(p => (
-                <div key={p.id} className="border-l border-black/10 flex items-center justify-center py-2 px-1">
-                  <ScoreInput
-                    allowNegative={false}
-                    aria-label={`${cat.name} de ${p.name}`}
-                    value={playerScores[p.id]?.[cat.id]}
-                    onCommit={v => onScoreChange(p.id, cat.id, v)}
-                    className="input-field text-center text-sm py-1.5 w-full"
-                  />
-                </div>
-              ))}
-            </div>
-          );
-        }
-
-        const style = getDuelPadRowStyle(meta);
-        const isDark = meta === 'wonder_total' || meta === 'wonder_supremacia_militar' || meta === 'wonder_supremacia_cientifica' || meta === 'wonder_supremacia_civil';
-        const isTotal = meta === 'wonder_total';
-
-        return (
-          <div
-            key={cat.id}
-            className="grid items-stretch border-b border-black/10 last:border-b-0"
-            style={{ gridTemplateColumns: `minmax(0, 1.6fr) repeat(${selectedPlayers.length}, minmax(0, 1fr))` }}
-          >
-            <div
-              className="flex items-center gap-2 py-2 px-3"
-              style={{ backgroundColor: style.bg, color: isDark ? '#FFFFFF' : '#0F172A' }}
-            >
-              <span
-                className="inline-flex items-center justify-center shrink-0 rounded"
-                style={{ backgroundColor: style.iconBg, width: 28, height: 28 }}
-              >
-                {style.icon}
-              </span>
-              <span className="text-[10px] font-bold uppercase tracking-wider truncate">
-                {cat.name || DUEL_PAD_ROW_LABELS[meta]}
-              </span>
-            </div>
-            {selectedPlayers.map(p => {
-              if (isTotal) {
-                // Total canónico compartido con el total guardado y el
-                // preview de edición (computeDuelTotal).
-                const total = computeDuelTotal(categories, playerScores[p.id] || {});
-                return (
-                  <div
-                    key={p.id}
-                    className="border-l border-white/20 flex items-center justify-center py-2 px-1 tabular-nums font-black text-base"
-                    style={{ backgroundColor: style.bg, color: '#FFFFFF' }}
-                  >
-                    {total}
-                  </div>
-                );
-              }
-              const val = playerScores[p.id]?.[cat.id];
-              return (
-                <div
-                  key={p.id}
-                  className="border-l border-black/10 flex items-center justify-center py-1.5 px-1"
-                >
-                  <ScoreInput
-                    allowNegative={false}
-                    aria-label={`${cat.name || DUEL_PAD_ROW_LABELS[meta]} de ${p.name}`}
-                    value={val}
-                    onCommit={v => onScoreChange(p.id, cat.id, v)}
-                    className={cn(
-                      'text-center text-sm py-1.5 w-full bg-transparent border border-black/15 rounded-lg tabular-nums',
-                      'focus:outline-none focus:ring-1 focus:ring-black/30 focus:bg-white/40',
-                      isDark && 'text-white placeholder-white/60 border-white/30 focus:bg-white/10'
-                    )}
-                    style={{ color: isDark ? '#FFFFFF' : '#0F172A' }}
-                  />
-                </div>
-              );
-            })}
-          </div>
-        );
-      })}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-/** Bloque de supremacías 7WD. Primero se marca la supremacía y después se
- *  elige de forma explícita quién ganó: sin ganador no se puede guardar. */
-function DuelSupremacyPicker({
-  selectedPlayers,
-  value,
-  onChange,
-  getPlayerTotal,
-}: {
-  selectedPlayers: Player[];
-  value: { type: string; winnerId: string } | null;
-  onChange: (next: { type: string; winnerId: string } | null) => void;
-  getPlayerTotal: (playerId: string) => number;
-}) {
-  return (
-    <div className="glass-card p-4">
-      <h3 className="text-sm font-bold text-foreground mb-1 flex items-center gap-2">
-        <Award className="h-4 w-4" /> ¿Cómo terminó la partida?
-      </h3>
-      <p className="text-xs text-muted-foreground mb-3">
-        Marca la supremacía que decidió la partida y elige quién ganó. Si terminó por puntos al agotar la edad 3, déjalo en blanco.
-      </p>
-      <div className="space-y-2">
-        {SUPREMACY_OPTIONS.map(sup => {
-          const isActive = value?.type === sup.type;
-          const style = getDuelPadRowStyle(sup.meta);
-          const winnerPlayer = isActive && value?.winnerId
-            ? selectedPlayers.find(p => p.id === value.winnerId)
-            : null;
-          const missingWinner = isActive && !value?.winnerId;
-          return (
-            <div
-              key={sup.type}
-              className={cn(
-                'rounded-2xl border-2 transition-all overflow-hidden',
-                missingWinner ? 'border-amber-400 shadow-sm' : isActive ? 'border-foreground/30 shadow-sm' : 'border-border'
-              )}
-            >
-              <button
-                type="button"
-                onClick={() => onChange(isActive ? null : { type: sup.type, winnerId: '' })}
-                className={cn(
-                  'w-full flex items-center gap-3 p-3 text-left transition-colors',
-                  isActive ? 'text-white' : 'text-foreground hover:bg-secondary'
-                )}
-                style={isActive ? { backgroundColor: style.bg } : undefined}
-              >
-                <span
-                  className={cn(
-                    'w-6 h-6 rounded-full border-2 flex items-center justify-center shrink-0 transition-all',
-                    isActive ? 'bg-white border-white' : 'bg-transparent border-muted-foreground/50'
-                  )}
-                >
-                  {isActive && <Check className="h-3.5 w-3.5" style={{ color: style.bg }} />}
-                </span>
-                <span
-                  className="inline-flex items-center justify-center shrink-0 rounded"
-                  style={{ backgroundColor: isActive ? 'rgba(255,255,255,0.18)' : style.iconBg, width: 28, height: 28 }}
-                >
-                  {style.icon}
-                </span>
-                <span className="text-sm font-bold uppercase tracking-wider flex-1">
-                  {sup.label}
-                </span>
-                {winnerPlayer && (
-                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold bg-white/20 px-2 py-0.5 rounded-full">
-                    <Crown className="h-3 w-3" /> {winnerPlayer.name}
-                  </span>
-                )}
-              </button>
-
-              {isActive && (
-                <div className="flex flex-wrap items-center gap-1.5 px-3 py-2.5 border-t border-black/10 bg-secondary">
-                  <span className={cn(
-                    'text-[11px] font-semibold uppercase tracking-wider mr-1',
-                    missingWinner ? 'text-amber-600' : 'text-muted-foreground'
-                  )}>
-                    {missingWinner ? '¿Quién ganó?' : 'Ganador:'}
-                  </span>
-                  {selectedPlayers.map(p => {
-                    const isWinner = value?.winnerId === p.id;
-                    return (
-                      <button
-                        key={p.id}
-                        type="button"
-                        onClick={() => onChange({ type: sup.type, winnerId: isWinner ? '' : p.id })}
-                        className={cn(
-                          'chip text-xs',
-                          isWinner && 'bg-amber-500 text-white border-transparent'
-                        )}
-                      >
-                        {p.name}
-                        <span className="text-[10px] opacity-70">({getPlayerTotal(p.id)})</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
-
 export default function PlaySession() {
-  const { games, players, addMatch, setTab, selectedGameId: preSelectedGameId, setSelectedGameId: clearStoreSelectedGameId } = useStore();
+  const { games, players, matches, addMatch, setTab, selectedGameId: preSelectedGameId, setSelectedGameId: clearStoreSelectedGameId } = useStore();
   const [step, setStep] = useState<PlayStep>(preSelectedGameId ? 'selectPlayers' : 'selectGame');
   const [selectedGameId, setSelectedGameId] = useState(preSelectedGameId || '');
   // Consumir la preselección UNA sola vez: si el usuario sale de "Jugar" a
@@ -299,12 +29,11 @@ export default function PlaySession() {
   const [activeExpansionIds, setActiveExpansionIds] = useState<string[]>([]);
   const [firstPlayerId, setFirstPlayerId] = useState('');
   const [playerScores, setPlayerScores] = useState<Record<string, Scores>>({});
-  const [specialVictories, setSpecialVictories] = useState<Record<string, string>>({});
-  const [duelSup, setDuelSup] = useState<{ type: string; winnerId: string } | null>(null);
+  const [special, setSpecial] = useState<SpecialVictory | null>(null);
   const [winnerId, setWinnerId] = useState('');
   const [gameSearch, setGameSearch] = useState('');
   const [favoritesOnly, setFavoritesOnly] = useState(false);
-  const [sortBy, setSortBy] = useState<'name-asc' | 'duration-asc' | 'duration-desc' | 'favorites'>('favorites');
+  const [sortBy, setSortBy] = useState<'name-asc' | 'plays' | 'duration-asc' | 'duration-desc' | 'favorites'>('favorites');
 
   const selectedGame = games.find(g => g.id === selectedGameId);
   const expansions = games.filter(g => g.baseGameId === selectedGameId);
@@ -315,8 +44,10 @@ export default function PlaySession() {
     const matchFavorite = !favoritesOnly || !!g.isFavorite;
     return matchSearch && matchFavorite;
   });
+  const plays = useMemo(() => countPlays(matches), [matches]);
   const sortedBaseGames = [...filteredBaseGames].sort((a, b) => {
     switch (sortBy) {
+      case 'plays': return (plays.get(b.id) ?? 0) - (plays.get(a.id) ?? 0) || a.name.localeCompare(b.name, 'es');
       case 'name-asc': return a.name.localeCompare(b.name, 'es');
       case 'duration-asc': return (a.duration ?? Infinity) - (b.duration ?? Infinity);
       case 'duration-desc': return (b.duration ?? 0) - (a.duration ?? 0);
@@ -351,8 +82,7 @@ export default function PlaySession() {
       setSelectedGameId(id);
       setActiveExpansionIds([]);
       setPlayerScores({});
-      setSpecialVictories({});
-      setDuelSup(null);
+      setSpecial(null);
       setWinnerId('');
     }
     setStep('selectPlayers');
@@ -363,8 +93,7 @@ export default function PlaySession() {
       setSelectedPlayerIds(prev => prev.filter(x => x !== id));
       setFirstPlayerId(prev => (prev === id ? '' : prev));
       setWinnerId(prev => (prev === id ? '' : prev));
-      setDuelSup(prev => (prev?.winnerId === id ? null : prev));
-      setSpecialVictories(prev => { const n = { ...prev }; delete n[id]; return n; });
+      setSpecial(prev => (prev?.playerId === id ? null : prev));
       setPlayerScores(prev => { const n = { ...prev }; delete n[id]; return n; });
     } else {
       setSelectedPlayerIds(prev => [...prev, id]);
@@ -374,10 +103,7 @@ export default function PlaySession() {
   const toggleExpansion = (id: string) => {
     setActiveExpansionIds(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]);
     // La victoria especial marcada podía venir de la expansión que se quita.
-    if (hasAnySpecialVictory) {
-      setSpecialVictories({});
-      setWinnerId('');
-    }
+    setSpecial(null);
   };
 
   const randomFirstPlayer = () => {
@@ -390,20 +116,6 @@ export default function PlaySession() {
     setPlayerScores(prev => ({ ...prev, [playerId]: withScore(prev[playerId], catId, value) }));
   };
 
-  const setSpecialVictory = (playerId: string, victoryType: string) => {
-    if (specialVictories[playerId] === victoryType) {
-      // Desmarcar la victoria especial también limpia el ganador automático
-      // que se asignó al marcarla (evita ganadores huérfanos).
-      setSpecialVictories(prev => { const n = { ...prev }; delete n[playerId]; return n; });
-      setWinnerId(prev => (prev === playerId ? '' : prev));
-    } else {
-      setSpecialVictories({ [playerId]: victoryType });
-      setWinnerId(playerId);
-    }
-  };
-
-  // ¿El juego usa el scorepad Duel? Única derivación compartida por el
-  // scorepad, los totales y la sección de supremacías.
   const isDuelPadGame = useMemo(
     () => (selectedGame ? detectDuelPadGame(selectedGame) : false),
     [selectedGame]
@@ -412,31 +124,31 @@ export default function PlaySession() {
   const getPlayerTotal = (playerId: string): number =>
     selectedGame ? computeTotal(selectedGame, allCategories, playerScores[playerId] || {}) : 0;
 
-  const hasAnySpecialVictory = Object.keys(specialVictories).length > 0;
-  const supMissingWinner = !!duelSup && !duelSup.winnerId;
+  const specialTypes = isDuelPadGame
+    ? Array.from(new Set([...SUPREMACY_TYPES, ...allSpecialVictoryTypes]))
+    : hasSpecialVictory ? allSpecialVictoryTypes : [];
+  const missingWinner = !!special && !special.playerId;
 
   const tiedIds = selectedPlayerIds.length > 0
     ? leaders(selectedPlayerIds.map(pid => ({ playerId: pid, total: getPlayerTotal(pid) })))
     : [];
 
-  const determineWinner = (): string => {
-    if (duelSup?.winnerId) return duelSup.winnerId;
-    if (hasAnySpecialVictory) {
-      return Object.keys(specialVictories)[0];
-    }
-    return tiedIds[0] ?? '';
-  };
+  const currentWinnerId = special ? special.playerId : winnerId || tiedIds[0] || '';
+
+  // Al puntuar, la barra de guardar sustituye a la navegación.
+  useEffect(() => {
+    document.body.classList.toggle('hide-nav', step === 'scoring');
+    document.getElementById('root')?.scrollTo({ top: 0, behavior: 'auto' });
+    return () => document.body.classList.remove('hide-nav');
+  }, [step]);
 
   const handleFinish = () => {
-    if (supMissingWinner) return;
-    const finalWinnerId = duelSup?.winnerId || winnerId || determineWinner();
+    if (missingWinner) return;
     const finalScores: PlayerScore[] = selectedPlayerIds.map(pid => ({
       playerId: pid,
       scores: playerScores[pid] || {},
       total: getPlayerTotal(pid),
-      specialVictory: duelSup
-        ? (pid === duelSup.winnerId ? duelSup.type : undefined)
-        : specialVictories[pid],
+      specialVictory: special?.playerId === pid ? special.type : undefined,
     }));
 
     addMatch({
@@ -445,7 +157,7 @@ export default function PlaySession() {
       playerIds: selectedPlayerIds,
       activeExpansionIds,
       playerScores: finalScores,
-      winnerId: finalWinnerId || undefined,
+      winnerId: currentWinnerId || undefined,
       firstPlayerId: firstPlayerId || undefined,
     });
 
@@ -455,329 +167,191 @@ export default function PlaySession() {
     setActiveExpansionIds([]);
     setFirstPlayerId('');
     setPlayerScores({});
-    setSpecialVictories({});
-    setDuelSup(null);
+    setSpecial(null);
     setWinnerId('');
     setGameSearch('');
     setFavoritesOnly(false);
     setTab('history');
   };
 
-  // Step: Select Game
   if (step === 'selectGame') {
+    const sorts = [
+      ['favorites', 'Favoritos primero'],
+      ['plays', 'Más jugados'],
+      ['name-asc', 'Nombre'],
+      ['duration-asc', 'Más cortos'],
+      ['duration-desc', 'Más largos'],
+    ] as const;
     return (
-      <div className="space-y-4">
-        <StepHeader title="¿A qué jugamos?" subtitle="Elige un juego de tu ludoteca" />
+      <div className="space-y-5">
+        <PageHeader title="¿A qué jugamos?" subtitle="Coge una caja de la estantería" />
 
         <div className="relative">
-          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground h-4 w-4" />
-          <input value={gameSearch} onChange={e => setGameSearch(e.target.value)} placeholder="Buscar juego..."
-            className="input-field has-icon" />
+          <Search className="absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-muted-foreground" />
+          <input value={gameSearch} onChange={e => setGameSearch(e.target.value)} placeholder="Buscar en la estantería"
+            aria-label="Buscar juego" className="input-field h-12 rounded-full !px-12" />
           {gameSearch && (
-            <button onClick={() => setGameSearch('')} className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"><X className="h-4 w-4" /></button>
+            <button onClick={() => setGameSearch('')} aria-label="Borrar búsqueda" className="absolute right-0.5 top-0.5 flex h-11 w-11 items-center justify-center"><X className="h-5 w-5" /></button>
           )}
         </div>
 
-        <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
-          <button onClick={() => setSortBy('favorites')}
-            className={`chip whitespace-nowrap ${sortBy === 'favorites' ? 'chip-active' : ''}`}>♡ Favoritos</button>
-          <button onClick={() => setSortBy('name-asc')}
-            className={`chip whitespace-nowrap ${sortBy === 'name-asc' ? 'chip-active' : ''}`}>Nombre A-Z</button>
-          <button onClick={() => setSortBy('duration-asc')}
-            className={`chip whitespace-nowrap ${sortBy === 'duration-asc' ? 'chip-active' : ''}`}>Duración ↑</button>
-          <button onClick={() => setSortBy('duration-desc')}
-            className={`chip whitespace-nowrap ${sortBy === 'duration-desc' ? 'chip-active' : ''}`}>Duración ↓</button>
-          <button
-            onClick={() => setFavoritesOnly(v => !v)}
-            className={`chip whitespace-nowrap ${favoritesOnly ? 'chip-active' : ''}`}>
-            {favoritesOnly ? '♥ Solo favoritos' : '♡ Solo favoritos'}
-          </button>
+        <div className="chip-row">
+          {sorts.map(([key, label]) => (
+            <button key={key} onClick={() => setSortBy(key)} aria-pressed={sortBy === key} className={cn('chip', sortBy === key && 'chip-active')}>{label}</button>
+          ))}
+          <button onClick={() => setFavoritesOnly(v => !v)} aria-pressed={favoritesOnly} className={cn('chip', favoritesOnly && 'chip-active')}>Solo favoritos</button>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
-          {sortedBaseGames.map(game => {
-            return (
-              <button key={game.id} onClick={() => chooseGame(game.id)}
-                className="text-left animate-slide-up group">
-                <div className="aspect-square rounded-2xl overflow-hidden bg-gradient-to-br from-zinc-100 to-zinc-200">
-                  <GameImage game={game} className="group-hover:scale-105 transition-transform duration-500 rounded-2xl" />
-                </div>
-                <div className="pt-2 px-1">
-                  <h3 className="text-foreground text-sm font-bold leading-tight truncate">{game.name}</h3>
-                  <div className="flex items-center gap-2 mt-0.5 text-[11px] text-muted-foreground">
-                    {game.types[0] && <span className="truncate">{game.types[0]}</span>}
-                    {game.duration && <><span>·</span><span>{game.duration}'</span></>}
-                  </div>
-                </div>
-              </button>
-            );
-          })}
-        </div>
+        <Shelves games={sortedBaseGames} plays={plays} onOpen={chooseGame} />
 
         {sortedBaseGames.length === 0 && (
-          <div className="text-center py-16 glass-card">
-            <Search className="h-10 w-10 mx-auto mb-3 text-muted-foreground" />
-            <p className="text-muted-foreground font-medium">No se encontraron juegos{gameSearch && ` con "${gameSearch}"`}</p>
-          </div>
+          <EmptyState title={games.length === 0 ? 'La estantería está vacía' : 'Ningún juego coincide'}>
+            {games.length === 0 ? 'Añade un juego en la Ludoteca para poder jugar.' : 'Prueba con otro nombre o quita el filtro.'}
+          </EmptyState>
         )}
       </div>
     );
   }
 
-  // Step: Select Players
   if (step === 'selectPlayers') {
     return (
-      <div className="space-y-4">
-        <StepHeader title="Jugadores" subtitle="Selecciona quién juega" onBack={() => setStep('selectGame')} />
+      <div className="space-y-5">
+        <PageHeader title="¿Quién juega?" subtitle={selectedGame?.name} onBack={() => setStep('selectGame')} />
 
-        {/* Cabecera estilo "now playing" del juego */}
-        <div className="glass-card p-3 flex items-center gap-3">
-          <div className="w-14 h-14 rounded-xl overflow-hidden shrink-0 bg-gradient-to-br from-zinc-100 to-zinc-200">
-            <GameImage game={selectedGame} compact />
-          </div>
-          <div className="flex-1 min-w-0">
-            <p className="text-[11px] uppercase tracking-widest text-muted-foreground font-semibold">Jugando a</p>
-            <p className="text-sm font-bold text-foreground truncate">{selectedGame?.name}</p>
-          </div>
-        </div>
-
-        <div className="space-y-2">
-          {players.map(player => {
-            const sel = selectedPlayerIds.includes(player.id);
-            return (
-              <button key={player.id} onClick={() => togglePlayer(player.id)}
-                className={cn('w-full flex items-center gap-3 p-3 rounded-2xl transition-all border', sel ? 'bg-secondary border-foreground/30 ring-1 ring-foreground/15' : 'bg-card border-border hover:bg-secondary')}>
-                <div className="w-11 h-11 rounded-full flex items-center justify-center text-white font-bold"
-                  style={{ backgroundColor: player.color }}>
-                  {player.name.charAt(0).toUpperCase()}
-                </div>
-                <span className="text-foreground font-semibold flex-1 text-left">{player.name}</span>
-                {sel && (
-                  <span className="w-7 h-7 rounded-full bg-primary text-primary-foreground flex items-center justify-center"><Check className="h-4 w-4" /></span>
-                )}
-              </button>
-            );
-          })}
-        </div>
-
-        {players.length === 0 && (
-          <div className="text-center py-12 glass-card">
-            <p className="text-muted-foreground">Añade jugadores primero en la pestaña Jugadores</p>
-          </div>
-        )}
-
-        {selectedPlayerIds.length >= 1 && (
-          <button onClick={() => setStep('configure')}
-            className="w-full btn btn-primary py-3.5 text-base">
-            Continuar con {selectedPlayerIds.length} {selectedPlayerIds.length === 1 ? 'jugador' : 'jugadores'}
-          </button>
-        )}
-      </div>
-    );
-  }
-
-  // Step: Configure
-  if (step === 'configure') {
-    const selectedPlayers = players.filter(p => selectedPlayerIds.includes(p.id));
-    const firstPlayer = players.find(p => p.id === firstPlayerId);
-
-    return (
-      <div className="space-y-4">
-        <StepHeader title="Configurar partida" subtitle="Expansiones y jugador inicial" onBack={() => setStep('selectPlayers')} />
-
-        {expansions.length > 0 && (
-          <div className="glass-card p-4">
-            <h3 className="text-sm font-bold text-foreground mb-3 flex items-center gap-2">
-              <Package className="h-4 w-4" /> Expansiones
-            </h3>
-            <div className="space-y-2">
-              {expansions.map(exp => {
-                const on = activeExpansionIds.includes(exp.id);
+        {players.length === 0 ? (
+          <EmptyState title="Aún no hay jugadores">
+            <button onClick={() => setTab('players')} className="btn btn-primary mt-2">Añadir jugadores</button>
+          </EmptyState>
+        ) : (
+          <>
+            <div className="divide-y divide-border border-y border-border">
+              {players.map(player => {
+                const sel = selectedPlayerIds.includes(player.id);
                 return (
-                  <button key={exp.id} onClick={() => toggleExpansion(exp.id)}
-                    className={cn('w-full flex items-center gap-3 p-3 rounded-2xl transition-all border', on ? 'bg-secondary border-foreground/30' : 'bg-card border-border hover:bg-secondary')}>
-                    <div className={cn('w-5 h-5 rounded-full border-2 flex items-center justify-center transition-all', on ? 'bg-primary border-primary' : 'border-input')}>
-                      {on && <Check className="h-3 w-3 text-primary-foreground" />}
-                    </div>
-                    <span className="text-sm text-foreground font-medium">{exp.name}</span>
+                  <button key={player.id} onClick={() => togglePlayer(player.id)} aria-pressed={sel}
+                    className="flex min-h-16 w-full items-center gap-3 text-left">
+                    <span aria-hidden className="h-8 w-3.5 shrink-0 rounded-[5px]" style={{ backgroundColor: player.color }} />
+                    <span className={cn('min-w-0 flex-1 truncate text-xl', sel ? 'font-extrabold tracking-[-0.02em]' : 'font-medium')}>{player.name}</span>
+                    <span className={cn('flex h-8 w-8 items-center justify-center rounded-lg', sel ? 'bg-marker' : 'border-[1.5px] border-input')}>
+                      {sel && <Check className="h-5 w-5" strokeWidth={3} />}
+                    </span>
                   </button>
                 );
               })}
             </div>
-          </div>
+            <button onClick={() => setStep('configure')} disabled={selectedPlayerIds.length === 0} className="btn btn-lg btn-primary w-full">
+              {selectedPlayerIds.length === 0 ? 'Elige quién juega' : `Seguir con ${selectedPlayerIds.length} ${selectedPlayerIds.length === 1 ? 'jugador' : 'jugadores'}`}
+            </button>
+          </>
+        )}
+      </div>
+    );
+  }
+
+  const selectedPlayers = players.filter(p => selectedPlayerIds.includes(p.id));
+
+  if (step === 'configure') {
+    return (
+      <div className="space-y-7">
+        <PageHeader title="Antes de empezar" subtitle={selectedGame?.name} onBack={() => setStep('selectPlayers')} />
+
+        {expansions.length > 0 && (
+          <section>
+            <h2 className="heading mb-2.5">Expansiones en la mesa</h2>
+            <div className="flex flex-wrap gap-2">
+              {expansions.map(exp => {
+                const on = activeExpansionIds.includes(exp.id);
+                return (
+                  <button key={exp.id} onClick={() => toggleExpansion(exp.id)} aria-pressed={on} className={cn('chip', on && 'chip-active')}>
+                    {on && <Check className="h-4 w-4" strokeWidth={3} />} {exp.name}
+                  </button>
+                );
+              })}
+            </div>
+          </section>
         )}
 
-        <div className="glass-card p-4">
-          <h3 className="text-sm font-bold text-foreground mb-3 flex items-center gap-2">
-            <Target className="h-4 w-4" /> Jugador inicial
-          </h3>
-          <button onClick={randomFirstPlayer}
-            className="w-full btn btn-primary py-3.5 text-base">
-            <Dices className="h-5 w-5" /> Sortear jugador inicial
-          </button>
-          {firstPlayer && (
-            <div className="mt-4 text-center">
-              <div className="inline-flex items-center gap-2 bg-amber-100 text-amber-700 px-5 py-2.5 rounded-full border border-amber-200">
-                <Crown className="h-4 w-4" />
-                <span className="font-bold">{firstPlayer.name} empieza</span>
-              </div>
-            </div>
-          )}
-          <div className="flex gap-2 mt-4 flex-wrap justify-center">
+        <section>
+          <h2 className="heading mb-2.5">¿Quién empieza?</h2>
+          <div className="flex flex-wrap gap-2">
             {selectedPlayers.map(p => (
-              <button key={p.id} onClick={() => setFirstPlayerId(p.id)}
-                className={cn('px-3 py-1.5 rounded-full text-xs font-semibold transition-all border', firstPlayerId === p.id ? 'text-white border-transparent' : 'bg-secondary text-muted-foreground border-border')}
-                style={firstPlayerId === p.id ? { backgroundColor: p.color } : {}}>
+              <button key={p.id} onClick={() => setFirstPlayerId(firstPlayerId === p.id ? '' : p.id)} aria-pressed={firstPlayerId === p.id}
+                className={cn('chip', firstPlayerId === p.id && 'chip-marker')}>
                 {p.name}
               </button>
             ))}
           </div>
-        </div>
+          <button onClick={randomFirstPlayer} className="btn btn-secondary mt-3 w-full">
+            <Dices className="h-5 w-5" /> Que lo decida el azar
+          </button>
+        </section>
 
-        <button onClick={() => setStep('scoring')}
-          className="w-full btn btn-primary py-3.5 text-base">
-          <Rocket className="h-5 w-5" /> Empezar partida
-        </button>
+        <button onClick={() => setStep('scoring')} className="btn btn-lg btn-primary w-full">Empezar partida</button>
       </div>
     );
   }
 
-  // Step: Scoring
-  if (step === 'scoring') {
-    const selectedPlayers = players.filter(p => selectedPlayerIds.includes(p.id));
-    const singleCategory = allCategories.length === 1 ? allCategories[0] : undefined;
-    const useDuelPad = isDuelPadGame;
-    // Aviso de empate: sin elección manual gana el primero de la lista.
-    const isTie = tiedIds.length > 1;
+  // Aviso de empate, en cuanto hay puntos: sin elección manual gana el primero.
+  const hasScores = Object.values(playerScores).some(scores => Object.keys(scores).length > 0);
+  const isTie = !special && !winnerId && hasScores && tiedIds.length > 1;
+  const totals = Object.fromEntries(selectedPlayerIds.map(pid => [pid, getPlayerTotal(pid)]));
+  // En los demás juegos una victoria especial no necesita puntos.
+  const showTable = isDuelPadGame || !special;
+  const totalsInBar = showTable && selectedPlayers.length <= 3;
+  const { width, gap } = scoreColumns(selectedPlayers.length);
 
-    return (
+  return (
+    <div className="space-y-7">
       <div className="space-y-4">
-        <StepHeader title="Puntuación" subtitle="Introduce los resultados" onBack={() => setStep('configure')} />
-
-        <div className="glass-card p-3 flex items-center gap-3">
-          <div className="w-12 h-12 rounded-xl overflow-hidden shrink-0 bg-gradient-to-br from-zinc-100 to-zinc-200">
-            <GameImage game={selectedGame} compact />
-          </div>
-          <div className="flex-1 min-w-0">
-            <p className="text-[11px] uppercase tracking-widest text-muted-foreground font-semibold">Partida en curso</p>
-            <span className="text-sm font-bold text-foreground truncate">{selectedGame?.name}</span>
-            {activeExpansionIds.length > 0 && (
-              <span className="text-xs text-muted-foreground block truncate">
-                + {activeExpansionIds.map(id => games.find(g => g.id === id)?.name).join(', ')}
-              </span>
-            )}
-          </div>
+        <div className={cn('relative -mx-[1.125rem] -mt-[max(1.25rem,env(safe-area-inset-top))] overflow-hidden sm:mx-0 sm:mt-0 sm:rounded-2xl', selectedGame?.imageUrl ? 'h-40 sm:h-56' : 'h-20')}>
+          <GameImage game={selectedGame} bare />
+          <button onClick={() => setStep('configure')} aria-label="Volver"
+            className="icon-btn absolute left-4 top-[max(1rem,env(safe-area-inset-top))] bg-background">
+            <ArrowLeft className="h-5 w-5" strokeWidth={2.4} />
+          </button>
         </div>
-
-        {!useDuelPad && hasSpecialVictory && allSpecialVictoryTypes.length > 0 && (
-          <div className="glass-card p-4 border-amber-200">
-            <h3 className="text-amber-700 font-bold text-sm mb-2 flex items-center gap-2">⚡ Victoria especial</h3>
-            <p className="text-xs text-muted-foreground mb-3">Si alguien ganó por una condición especial, selecciónalo. No será necesario introducir puntos.</p>
-            {selectedPlayers.map(player => (
-              <div key={player.id} className="mb-3">
-                <p className="text-xs text-foreground font-semibold mb-1.5">{player.name}</p>
-                <div className="flex gap-1.5 flex-wrap">
-                  {allSpecialVictoryTypes.map(svt => (
-                    <button key={svt} onClick={() => setSpecialVictory(player.id, svt)}
-                      className={`chip ${specialVictories[player.id] === svt ? 'bg-amber-500 text-white border-transparent' : ''}`}>
-                      {svt}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-
-        {useDuelPad && selectedGame && (
-          <DuelPadScorepad
-            game={selectedGame}
+        <div>
+          <h1 className="text-[1.75rem] font-extrabold leading-[1.05] tracking-[-0.035em]">{selectedGame?.name}</h1>
+          {activeExpansionIds.length > 0 && (
+            <p className="mt-1 text-base text-muted-foreground">Con {activeExpansionIds.map(id => games.find(g => g.id === id)?.name).join(', ')}</p>
+          )}
+        </div>
+        {showTable && (
+          <ScoreTable
+            players={selectedPlayers}
             categories={allCategories}
-            selectedPlayers={selectedPlayers}
-            playerScores={playerScores}
-            onScoreChange={updateScore}
+            scores={playerScores}
+            totals={totals}
+            winnerId={currentWinnerId}
+            onChange={updateScore}
+            allowNegative={!isDuelPadGame}
+            showTotal={!totalsInBar}
           />
         )}
-
-        {!useDuelPad && !hasAnySpecialVictory && (
-          <div className="space-y-3">
-            {selectedPlayers.map(player => (
-              <div key={player.id} className="glass-card p-4">
-                <div className="flex items-center gap-3 mb-3">
-                  <div className="w-10 h-10 rounded-full flex items-center justify-center text-white font-bold text-sm"
-                    style={{ backgroundColor: player.color }}>
-                    {player.name.charAt(0).toUpperCase()}
-                  </div>
-                  <span className="text-foreground font-bold text-sm">{player.name}</span>
-                  <span className="ml-auto text-xl font-black text-foreground tabular-nums">{getPlayerTotal(player.id)}</span>
-                </div>
-
-                {singleCategory ? (
-                  <ScoreInput value={playerScores[player.id]?.[singleCategory.id]}
-                    onCommit={v => updateScore(player.id, singleCategory.id, v)}
-                    aria-label={`Puntuación de ${player.name}`}
-                    placeholder="Puntuación total"
-                    className="input-field text-center text-lg font-bold py-3" />
-                ) : (
-                  <div className="grid grid-cols-2 gap-2">
-                    {allCategories.map((cat: ScoreCategory) => (
-                      <div key={cat.id}>
-                        <label className="text-[10px] font-semibold text-muted-foreground mb-0.5 block truncate">{cat.name}</label>
-                        <ScoreInput value={playerScores[player.id]?.[cat.id]}
-                          onCommit={v => updateScore(player.id, cat.id, v)}
-                          aria-label={`${cat.name} de ${player.name}`}
-                          className="input-field text-center text-sm py-2" />
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            ))}
-          </div>
-        )}
-
-        {useDuelPad && (
-          <DuelSupremacyPicker
-            selectedPlayers={selectedPlayers}
-            value={duelSup}
-            onChange={setDuelSup}
-            getPlayerTotal={getPlayerTotal}
-          />
-        )}
-
-        {(useDuelPad ? !duelSup : !hasAnySpecialVictory) && (
-          <div className="glass-card p-4">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground mb-3">Ganador</h3>
-            {isTie && !winnerId && (
-              <p className="text-xs text-amber-600 font-semibold mb-2">
-                Empate a {getPlayerTotal(tiedIds[0])} puntos: elige el ganador manualmente (si no, se toma el primero).
-              </p>
-            )}
-            <div className="flex gap-2 flex-wrap">
-              {selectedPlayers.map(p => (
-                <button key={p.id} onClick={() => setWinnerId(winnerId === p.id ? '' : p.id)}
-                  className={`chip ${(winnerId || determineWinner()) === p.id ? 'bg-amber-500 text-white border-transparent' : ''}`}>
-                  <Crown className="h-3 w-3" /> {p.name} ({getPlayerTotal(p.id)})
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {supMissingWinner && (
-          <p className="text-xs text-amber-600 font-semibold text-center">
-            Elige el ganador de la supremacía para guardar la partida.
-          </p>
-        )}
-
-        <button onClick={handleFinish}
-          disabled={supMissingWinner}
-          className="w-full btn btn-success py-3.5 text-base disabled:opacity-50 disabled:pointer-events-none">
-          <Check className="h-5 w-5" /> Guardar partida
-        </button>
       </div>
-    );
-  }
 
-  return null;
+      <WinnerPicker
+        players={selectedPlayers}
+        winnerId={currentWinnerId}
+        onWinner={pid => special ? setSpecial({ ...special, playerId: pid }) : setWinnerId(winnerId === pid ? '' : pid)}
+        special={special}
+        specialTypes={specialTypes}
+        onSpecial={setSpecial}
+        tiedAt={isTie ? totals[tiedIds[0]] : undefined}
+      />
+
+      <div className="action-bar">
+        <div className="mx-auto flex max-w-3xl items-center justify-between" style={{ columnGap: gap }}>
+          <button onClick={handleFinish} disabled={missingWinner} className={cn('btn btn-lg btn-primary', totalsInBar ? 'px-7' : 'flex-1')}>
+            {totalsInBar ? 'Guardar' : 'Guardar partida'}
+          </button>
+          {totalsInBar && (
+            <div className="grid" style={{ columnGap: gap, gridTemplateColumns: `repeat(${selectedPlayers.length}, ${width}px)` }}>
+              {selectedPlayers.map(p => <TotalCell key={p.id} value={totals[p.id]} wins={p.id === currentWinnerId} />)}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
 }

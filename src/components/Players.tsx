@@ -1,16 +1,15 @@
 import { useMemo, useState } from 'react';
-import { Plus, Pencil, Trash2, Check, Users } from 'lucide-react';
+import { Pencil, Trash2, Check } from 'lucide-react';
 import { useStore } from '../store/useStore';
+import { ACHIEVEMENTS } from '../utils/achievements';
 import { cn } from '../utils/cn';
+import { plural } from '../utils/format';
+import { EmptyState } from './EmptyState';
+import { HistoryTabs } from './HistoryTabs';
+import { PageHeader } from './PageHeader';
 import { ConfirmDialog } from './ui/ConfirmDialog';
 
 const COLORS = ['#EF4444', '#3B82F6', '#10B981', '#F59E0B', '#8B5CF6', '#EC4899', '#06B6D4', '#F97316', '#14B8A6', '#6366F1'];
-
-const ACHIEVEMENTS_MAP: Record<string, { name: string; icon: string; description: string }> = {
-  racha_3: { name: 'Racha de 3', icon: '🔥', description: 'Ganar 3 partidas consecutivas' },
-  club_100: { name: 'Club de los 100', icon: '💯', description: 'Superar 100 puntos en una partida' },
-  pacificador: { name: 'El Pacificador', icon: '🕊️', description: 'Ganar 7 Wonders con 0 en militar' },
-};
 
 export default function Players() {
   const { players, matches, playerAchievements, addPlayer, updatePlayer, deletePlayer } = useStore();
@@ -53,97 +52,70 @@ export default function Players() {
   }, [players, matches]);
 
   return (
-    <div className="space-y-4">
-      <div>
-        <h2 className="text-3xl font-extrabold tracking-tight text-foreground">Jugadores</h2>
-        <p className="text-sm text-muted-foreground">{players.length} registrados</p>
-      </div>
+    <div className="space-y-5">
+      <PageHeader title="Jugadores" subtitle={plural(players.length, 'jugador', 'jugadores')} />
+      <HistoryTabs />
 
-      {/* Add player — card estilo "Add to library" */}
-      <div className="glass-card p-4 space-y-4">
-        <div className="flex gap-2">
-          <input value={newName} onChange={e => setNewName(e.target.value)} placeholder="Nombre del jugador"
-            onKeyDown={e => e.key === 'Enter' && handleAdd()}
-            className="input-field flex-1" />
-          <button onClick={handleAdd} className="btn btn-primary px-5">
-            <Plus className="h-4 w-4" />
-          </button>
-        </div>
-        <div>
-          <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground mb-2">Color</p>
-          <div className="flex gap-2 flex-wrap">
-            {COLORS.map(c => (
-              <button key={c} aria-label={`Color ${c}`} aria-pressed={selectedColor === c} onClick={() => setSelectedColor(c)}
-                className={cn('w-9 h-9 rounded-full transition-all', selectedColor === c ? 'ring-2 ring-foreground ring-offset-2 ring-offset-background scale-110' : 'opacity-60 hover:opacity-100')}
-                style={{ backgroundColor: c }} />
-            ))}
-          </div>
-        </div>
-      </div>
-
-      {error && <p role="alert" className="text-xs font-semibold text-red-600 text-center">{error}</p>}
-
-      {/* Lista de jugadores — estilo track-list */}
-      <div className="glass-card overflow-hidden divide-y divide-border">
-        {sortedPlayers.map((player, idx) => {
-          const playerMatches = matches.filter(m => m.playerIds.includes(player.id));
-          const wins = playerMatches.filter(m => m.winnerId === player.id).length;
-          const pAchievements = playerAchievements.filter(a => a.playerId === player.id);
-          const winRate = playerMatches.length > 0 ? Math.round((wins / playerMatches.length) * 100) : 0;
-
-          return (
-            <div key={player.id} className="flex items-center gap-3 p-3 animate-fade-in">
-              <span className="text-xs font-bold text-muted-foreground w-6 text-center tabular-nums">{String(idx + 1).padStart(2, '0')}</span>
-              <div className="w-12 h-12 rounded-full flex items-center justify-center text-white font-bold text-base shrink-0"
-                style={{ backgroundColor: player.color }}>
-                {player.name.charAt(0).toUpperCase()}
-              </div>
-              <div className="flex-1 min-w-0">
+      {players.length > 0 ? (
+        <ul className="divide-y divide-border border-b border-border">
+          {sortedPlayers.map(player => {
+            const playerMatches = matches.filter(m => m.playerIds.includes(player.id));
+            const wins = playerMatches.filter(m => m.winnerId === player.id).length;
+            const unlocked = playerAchievements.filter(a => a.playerId === player.id && ACHIEVEMENTS[a.achievementId]);
+            return (
+              <li key={player.id} className="flex items-center gap-3 py-3.5">
+                <span aria-hidden className="h-11 w-3.5 shrink-0 rounded-[5px]" style={{ backgroundColor: player.color }} />
                 {editId === player.id ? (
-                  <div className="flex gap-2">
-                    <input value={editName} onChange={e => setEditName(e.target.value)}
-                      className="input-field flex-1 text-sm py-1.5"
-                      autoFocus onKeyDown={e => { if (e.key === 'Enter') { saveRename(player.id); } }} />
-                    <button onClick={() => saveRename(player.id)}
-                      className="btn btn-success px-3 py-1.5"><Check className="h-4 w-4" /></button>
+                  <div className="flex flex-1 gap-2">
+                    <input value={editName} onChange={e => setEditName(e.target.value)} aria-label={`Nombre de ${player.name}`} autoFocus
+                      onKeyDown={e => { if (e.key === 'Enter') saveRename(player.id); if (e.key === 'Escape') setEditId(null); }}
+                      className="input-field min-w-0 flex-1" />
+                    <button onClick={() => saveRename(player.id)} aria-label="Guardar nombre" className="btn btn-primary w-12 px-0"><Check className="h-5 w-5" /></button>
                   </div>
                 ) : (
                   <>
-                    <p className="text-sm font-semibold text-foreground truncate">{player.name}</p>
-                    <p className="text-[11px] text-muted-foreground truncate">
-                      {playerMatches.length} partidas · {wins} victorias · {winRate}%
-                    </p>
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-xl font-extrabold tracking-[-0.02em]">{player.name}</p>
+                      <p className="mt-0.5 text-sm text-muted-foreground">
+                        {playerMatches.length === 0 ? 'Sin partidas todavía' : <><span className="mark">{plural(wins, 'victoria', 'victorias')}</span> en {plural(playerMatches.length, 'partida', 'partidas')}</>}
+                      </p>
+                    </div>
+                    {unlocked.length > 0 && (
+                      <span className="flex items-center gap-1.5">
+                        {unlocked.map(a => <span key={a.achievementId} role="img" aria-label={ACHIEVEMENTS[a.achievementId].name} title={ACHIEVEMENTS[a.achievementId].name}>{ACHIEVEMENTS[a.achievementId].icon}</span>)}
+                      </span>
+                    )}
+                    <button aria-label={`Cambiar el nombre de ${player.name}`} onClick={() => { setError(''); setEditId(player.id); setEditName(player.name); }}
+                      className="flex h-11 w-9 items-center justify-center text-muted-foreground hover:text-foreground"><Pencil className="h-5 w-5" /></button>
+                    <button aria-label={`Eliminar a ${player.name}`} onClick={() => setDeleteTarget(player.id)}
+                      className="-mr-2 flex h-11 w-9 items-center justify-center text-muted-foreground hover:text-destructive"><Trash2 className="h-5 w-5" /></button>
                   </>
                 )}
-                {playerMatches.length > 0 && (
-                  <div className="h-1.5 bg-muted rounded-full overflow-hidden mt-1.5">
-                    <div className="h-full rounded-full transition-all" style={{ width: `${winRate}%`, backgroundColor: player.color }} />
-                  </div>
-                )}
-              </div>
-              <div className="flex gap-1 shrink-0">
-                {pAchievements.slice(0, 2).map(a => {
-                  const info = ACHIEVEMENTS_MAP[a.achievementId];
-                  return info ? <span key={a.achievementId} className="text-base" title={info.name}>{info.icon}</span> : null;
-                })}
-              </div>
-              <div className="flex gap-0.5 shrink-0">
-                <button aria-label={`Editar ${player.name}`} onClick={() => { setError(''); setEditId(player.id); setEditName(player.name); }}
-                  className="text-muted-foreground hover:text-foreground p-1.5 rounded-full hover:bg-secondary transition-colors"><Pencil className="h-3.5 w-3.5" /></button>
-                <button aria-label={`Eliminar ${player.name}`} onClick={() => setDeleteTarget(player.id)}
-                  className="text-muted-foreground hover:text-destructive p-1.5 rounded-full hover:bg-secondary transition-colors"><Trash2 className="h-3.5 w-3.5" /></button>
-              </div>
-            </div>
-          );
-        })}
-      </div>
-
-      {players.length === 0 && (
-        <div className="text-center py-16 glass-card">
-          <Users className="h-10 w-10 mx-auto mb-3 text-muted-foreground" />
-          <p className="text-muted-foreground font-medium">Añade jugadores para empezar</p>
-        </div>
+              </li>
+            );
+          })}
+        </ul>
+      ) : (
+        <EmptyState title="Aún no hay jugadores">Añade a quien se siente a la mesa.</EmptyState>
       )}
+
+      {error && <p role="alert" className="text-base font-semibold text-destructive">{error}</p>}
+
+      <section className="rule pt-4">
+        <h2 className="heading mb-3">Añadir jugador</h2>
+        <div className="flex gap-2">
+          <input value={newName} onChange={e => setNewName(e.target.value)} placeholder="Nombre" aria-label="Nombre del jugador"
+            onKeyDown={e => e.key === 'Enter' && handleAdd()} className="input-field min-w-0 flex-1" />
+          <button onClick={handleAdd} disabled={!newName.trim()} className="btn btn-primary">Añadir</button>
+        </div>
+        <div className="mt-3 flex flex-wrap gap-2">
+          {COLORS.map((c, i) => (
+            <button key={c} aria-label={`Color ${i + 1}`} aria-pressed={selectedColor === c} onClick={() => setSelectedColor(c)}
+              className={cn('flex h-11 w-11 items-center justify-center rounded-xl', selectedColor === c && 'ring-[3px] ring-foreground ring-offset-2')}
+              style={{ backgroundColor: c }} />
+          ))}
+        </div>
+      </section>
 
       <ConfirmDialog
         open={deleteTarget !== null}

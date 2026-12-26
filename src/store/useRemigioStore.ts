@@ -37,7 +37,7 @@ interface RemigioState {
   create: (config: NewSessionConfig) => string;
   /** `winnerId` desempata si varios jugadores comparten la puntuación mínima. */
   addRound: (sessionId: string, points: { playerId: string; points: number }[], winnerId?: string) => void;
-  updateLastRound: (sessionId: string, points: { playerId: string; points: number }[]) => void;
+  updateLastRound: (sessionId: string, points: { playerId: string; points: number }[], winnerId?: string) => void;
   setStatus: (sessionId: string, status: RemigioSession['status']) => void;
   remove: (id: string) => void;
 }
@@ -198,13 +198,13 @@ export const useRemigioStore = create<RemigioState>()((set, get) => {
       if (updated) persistAndPush(updated);
     },
 
-    updateLastRound: (sessionId, points) => {
+    updateLastRound: (sessionId, points, winnerId) => {
       let updated: RemigioSession | null = null;
       set((s) => {
         const sessions = s.sessions.map((sess) => {
           if (sess.id !== sessionId) return sess;
           if (sess.rounds.length === 0) return sess; // nada que editar
-          const next = editLastRound(sess, points);
+          const next = editLastRound(sess, points, winnerId);
           if (next !== sess) updated = next;
           return next;
         });
