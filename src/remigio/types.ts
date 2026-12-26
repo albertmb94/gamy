@@ -49,6 +49,11 @@ export interface RemigioSession {
   status: RemigioStatus;
   max_players: number;
   target_score: number;
+  /**
+   * true: llegar justo al objetivo ya es pasarse. false: solo al superarlo.
+   * Las partidas antiguas no lo traen; lo deduce `targetIsOver` en el motor.
+   */
+  target_is_over?: boolean;
   price_per_round: number;
   price_per_game: number;
   price_per_reentry: number;

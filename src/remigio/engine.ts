@@ -38,6 +38,7 @@ export function createSession(config: NewSessionConfig): RemigioSession {
     status: 'waiting',
     max_players: config.maxPlayers,
     target_score: config.targetScore,
+    target_is_over: true,
     price_per_round: config.pricePerRound,
     price_per_game: config.pricePerGame,
     price_per_reentry: config.pricePerReentry,
@@ -52,6 +53,22 @@ export function createSession(config: NewSessionConfig): RemigioSession {
 
 function clone(session: RemigioSession): RemigioSession {
   return JSON.parse(JSON.stringify(session));
+}
+
+/**
+ * ¿Llegar justo al objetivo (150) ya es pasarse? Es la regla de la casa, pero
+ * hasta diciembre de 2026 la app solo contaba a partir de 151. Una partida de
+ * entonces en la que alguien se quedó en 150 exactos conserva aquella regla:
+ * con la nueva, su hoja no cuadraría con el marcador ni los pagos guardados.
+ */
+export function targetIsOver(session: RemigioSession): boolean {
+  if (session.target_is_over !== undefined) return session.target_is_over;
+  let state = getInitialSessionState({ ...session, target_is_over: false });
+  for (const round of session.rounds) {
+    state = replayRound(state, round);
+    if (state.players.some((p) => p.current_score === session.target_score)) return false;
+  }
+  return true;
 }
 
 export interface ApplyRoundOptions {
@@ -78,6 +95,7 @@ export function applyRound(
 ): RemigioSession {
   if (prev.status === 'finished') return prev;
   const session = clone(prev);
+  session.target_is_over = targetIsOver(prev);
   const now = options.completedAt ?? new Date().toISOString();
   const game = session;
 
@@ -136,12 +154,13 @@ export function applyRound(
   }
 
   // Procesar reenganches / eliminaciones.
-  const targetScore = game.target_score;
+  const isOver = (p: RemigioPlayer) =>
+    session.target_is_over ? p.current_score >= game.target_score : p.current_score > game.target_score;
   const alivePlayers = session.players.filter(
-    (p) => p.status === 'active' && p.current_score <= targetScore,
+    (p) => p.status === 'active' && !isOver(p),
   );
   const overTarget = session.players.filter(
-    (p) => p.status === 'active' && p.current_score > targetScore,
+    (p) => p.status === 'active' && isOver(p),
   );
 
   // Liquida la partida a favor del jugador indicado: pagos de partida y
@@ -197,7 +216,7 @@ export function applyRound(
 
     // Verificar victoria: queda 1 jugador activo dentro del objetivo.
     const finalAlive = session.players.filter(
-      (p) => p.current_score <= targetScore && p.status === 'active',
+      (p) => !isOver(p) && p.status === 'active',
     );
 
     if (finalAlive.length === 1) {
@@ -248,6 +267,7 @@ export function lastRound(session: RemigioSession) {
 function getInitialSessionState(session: RemigioSession): RemigioSession {
   return {
     ...clone(session),
+    target_is_over: targetIsOver(session),
     status: 'waiting',
     ended_at: undefined,
     winner_id: undefined,
