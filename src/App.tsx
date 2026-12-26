@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { Library as LibraryIcon, Dices, ScrollText, BarChart3, Users, ChevronDown } from 'lucide-react';
+import { Library as LibraryIcon, Dices, ScrollText, BarChart3, Users } from 'lucide-react';
 import { useStore } from './store/useStore';
 import { useRemigioStore } from './store/useRemigioStore';
 import { cn } from './utils/cn';
@@ -23,37 +23,47 @@ export default function App() {
   const { currentTab, setTab, loadFromLocalDb } = useStore();
   const dbStatus = useStore((s) => s.dbStatus);
   const setDbStatus = useStore((s) => s.setDbStatus);
-  const syncPending = useStore((s) => s.syncPendingItems);
+  const syncFromRemote = useStore((s) => s.syncFromRemote);
   const checkConnection = useStore((s) => s.checkConnection);
+  const hydrated = useStore((s) => s.hydrated);
   const loadRemigio = useRemigioStore((s) => s.load);
   const syncRemigio = useRemigioStore((s) => s.syncAll);
+  const remigioHydrated = useRemigioStore((s) => s.hydrated);
 
   useEffect(() => {
     loadFromLocalDb();
     loadRemigio();
   }, [loadFromLocalDb, loadRemigio]);
 
+  // Única vía de sincronización completa: al conectar (o reconectar) y solo
+  // con los datos locales ya leídos, para no pisar cambios sin subir.
   useEffect(() => {
-    if (dbStatus === 'connected') syncRemigio();
-  }, [dbStatus, syncRemigio]);
+    if (dbStatus === 'connected' && hydrated) syncFromRemote();
+  }, [dbStatus, hydrated, syncFromRemote]);
+  useEffect(() => {
+    if (dbStatus === 'connected' && remigioHydrated) syncRemigio();
+  }, [dbStatus, remigioHydrated, syncRemigio]);
 
-  // Reanudar la sincronización al recuperar la conexión (y marcar desconexión
-  // al perderla). Es la única vía de sincronización reactiva; el poll del
-  // indicador solo actualiza el estado visual.
   useEffect(() => {
-    const onOnline = () => {
-      checkConnection();
-      syncPending();
+    const onOnline = () => checkConnection();
+    const onOffline = () => setDbStatus('disconnected');
+    // La PWA puede pasar días abierta: al volver a primer plano, traer los
+    // cambios hechos desde otros dispositivos.
+    const onVisible = () => {
+      if (document.visibilityState !== 'visible') return;
+      if (useStore.getState().dbStatus !== 'connected') return void checkConnection();
+      syncFromRemote();
       syncRemigio();
     };
-    const onOffline = () => setDbStatus('disconnected');
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
+    document.addEventListener('visibilitychange', onVisible);
     return () => {
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
+      document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [checkConnection, syncPending, syncRemigio, setDbStatus]);
+  }, [checkConnection, syncFromRemote, syncRemigio, setDbStatus]);
 
   // Al cambiar de pestaña, el scroll vuelve arriba: si no, el scroll heredado
   // dejaba el título de la sección debajo del header sticky (transparente).
@@ -78,9 +88,7 @@ export default function App() {
           sin él, el contenido scrolleado se ve a través y se solapa con el
           título ("partes flotando"). */}
       <header className="sticky top-0 z-40 px-4 pt-3 pb-2.5 flex items-center justify-between bg-background/85 backdrop-blur-md">
-        <button className="w-9 h-9 rounded-full bg-card border border-border flex items-center justify-center text-foreground/70 hover:text-foreground transition-colors">
-          <ChevronDown className="h-5 w-5" />
-        </button>
+        <div className="w-9 h-9" aria-hidden />
         <div className="text-center leading-tight">
           <p className="text-[11px] uppercase tracking-widest text-muted-foreground font-semibold">Ludotic</p>
           <h1 className="text-base font-bold tracking-tight text-foreground capitalize">

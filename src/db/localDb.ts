@@ -1,7 +1,7 @@
 import { openDB, DBSchema, IDBPDatabase } from 'idb';
 import { Game, Player, MatchRecord, PlayerAchievement, ScoreCategory } from '../types';
 import { RemigioSession } from '../remigio/types';
-import { buildDuelPadCategories, SUPREMACY_TYPES } from '../utils/duelPad';
+import { isDuelPadGame, normalizeDuelGame } from '../utils/duelPad';
 
 const DB_NAME = 'ludotic-db';
 const DB_VERSION = 4;
@@ -192,9 +192,45 @@ export async function clearSyncItem(id: string) {
   await db.delete('syncQueue', id);
 }
 
+/**
+ * Quita un elemento de la cola solo si no se ha vuelto a encolar mientras se
+ * subía. Devuelve false si hay una versión más nueva pendiente (se conserva).
+ */
+export async function clearSyncItemIfUnchanged(item: SyncQueueItem): Promise<boolean> {
+  const db = await getDb();
+  const tx = db.transaction('syncQueue', 'readwrite');
+  const current = await tx.store.get(item.id);
+  const unchanged = !current || current.updatedAt === item.updatedAt;
+  if (current && unchanged) await tx.store.delete(item.id);
+  await tx.done;
+  return unchanged;
+}
+
+/** Marca una partida como sincronizada sin tocar el resto del registro. */
+export async function markMatchSynced(id: string) {
+  const db = await getDb();
+  const tx = db.transaction('matches', 'readwrite');
+  const match = await tx.store.get(id);
+  if (match) await tx.store.put({ ...match, synced: true });
+  await tx.done;
+}
+
+/** Borra registros solo en local, sin encolar el borrado hacia el remoto. */
+export async function removeLocalOnly(store: 'games' | 'players' | 'matches', ids: string[]) {
+  if (ids.length === 0) return;
+  const db = await getDb();
+  const tx = db.transaction(store, 'readwrite');
+  await Promise.all([...ids.map((id) => tx.store.delete(id)), tx.done]);
+}
+
+export async function removeLocalAchievements(items: PlayerAchievement[]) {
+  if (items.length === 0) return;
+  const db = await getDb();
+  const tx = db.transaction('achievements', 'readwrite');
+  await Promise.all([...items.map((a) => tx.store.delete([a.achievementId, a.playerId])), tx.done]);
+}
+
 // ----- Remigio -----
-// Las partidas de Remigio se guardan localmente. La sincronización remota
-// (migración de las partidas de brisca-app) se abordará más adelante.
 
 export async function loadRemigioSessions(): Promise<RemigioSession[]> {
   try {
@@ -231,9 +267,32 @@ export async function getRemigioTombstones(): Promise<string[]> {
   }
 }
 
-export async function setRemigioTombstones(ids: string[]) {
+/** Añade y/o quita lápidas en una sola transacción (sin pisar altas nuevas). */
+export async function updateRemigioTombstones({ add = [], remove = [] }: { add?: string[]; remove?: string[] }) {
   const db = await getDb();
-  await db.put('meta', JSON.stringify(ids), 'remigioDeleted');
+  const tx = db.transaction('meta', 'readwrite');
+  const raw = await tx.store.get('remigioDeleted');
+  let current: string[] = [];
+  try {
+    const parsed: unknown = typeof raw === 'string' && raw ? JSON.parse(raw) : [];
+    if (Array.isArray(parsed)) current = parsed.filter((id): id is string => typeof id === 'string');
+  } catch {
+    // Valor corrupto: se empieza de cero.
+  }
+  const next = new Set([...current, ...add]);
+  remove.forEach((id) => next.delete(id));
+  await tx.store.put(JSON.stringify([...next]), 'remigioDeleted');
+  await tx.done;
+}
+
+export async function isRemigioSeedImported(): Promise<boolean> {
+  const db = await getDb();
+  return (await db.get('meta', 'remigioImported')) === true;
+}
+
+export async function markRemigioSeedImported() {
+  const db = await getDb();
+  await db.put('meta', true, 'remigioImported');
 }
 
 /**
@@ -304,10 +363,7 @@ export async function migrateDuelPadObsoleteCategories(): Promise<void> {
   const all = (await store.getAll()) as Game[];
   let changed = false;
   for (const g of all) {
-    const isDuel =
-      g.scoringTemplate.layout === 'duel-pad' ||
-      /7\s*wonders\s*duel/i.test(g.name);
-    if (!isDuel) continue;
+    if (!isDuelPadGame(g)) continue;
     const filtered = g.scoringTemplate.categories.filter(c => {
       const meta = c.metadata as string | undefined;
       return !meta || !OBSOLETE_DUEL_PAD_METADATA.has(meta);
@@ -341,10 +397,7 @@ export async function migrateDuelPadMilitar(): Promise<void> {
   const all = (await store.getAll()) as Game[];
   let changed = false;
   for (const g of all) {
-    const isDuel =
-      g.scoringTemplate.layout === 'duel-pad' ||
-      /7\s*wonders\s*duel/i.test(g.name);
-    if (!isDuel) continue;
+    if (!isDuelPadGame(g)) continue;
 
     const cats = g.scoringTemplate.categories;
     const alreadyHasMilitar = cats.some(c => c.metadata === 'wonder_militar');
@@ -401,40 +454,9 @@ export async function migrateDuelPadCategoriesV4(): Promise<void> {
   const all = (await store.getAll()) as Game[];
   let changed = false;
   for (const g of all) {
-    const isDuel =
-      g.scoringTemplate.layout === 'duel-pad' ||
-      /7\s*wonders\s*duel/i.test(g.name);
-    if (!isDuel) continue;
+    if (!isDuelPadGame(g)) continue;
 
-    const cats = g.scoringTemplate.categories;
-    const byId = new Map(cats.map(c => [c.id, c]));
-    const byMeta = new Map(
-      cats.filter(c => !!c.metadata).map(c => [c.metadata as string, c]),
-    );
-
-    // Para cada fila canónica se reutiliza la categoría ya existente con el
-    // mismo id (o la que tenga el mismo metadata en plantillas antiguas),
-    // de modo que las puntuaciones guardadas sigan encajando.
-    const categories: ScoreCategory[] = buildDuelPadCategories().map(def => {
-      const found = byId.get(def.id) ?? byMeta.get(def.metadata ?? '');
-      return found ? { ...found, name: def.name, metadata: def.metadata } : def;
-    });
-
-    const specialVictoryTypes = Array.from(
-      new Set([...(g.specialVictoryTypes || []), ...SUPREMACY_TYPES]),
-    );
-
-    await store.put({
-      ...g,
-      scoringTemplate: {
-        ...g.scoringTemplate,
-        type: 'complex',
-        layout: 'duel-pad',
-        categories,
-      },
-      allowSpecialVictory: true,
-      specialVictoryTypes,
-    });
+    await store.put(normalizeDuelGame(g));
     changed = true;
   }
   await tx.objectStore('meta').put(true, 'duelPadMigratedV4');

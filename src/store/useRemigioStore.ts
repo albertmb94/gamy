@@ -7,9 +7,12 @@ import {
   deleteRemigioSession,
   importRemigioSeedOnce,
   getRemigioTombstones,
-  setRemigioTombstones,
+  updateRemigioTombstones,
+  isRemigioSeedImported,
+  markRemigioSeedImported,
 } from '../db/localDb';
-import { syncItemToRemote, fetchRemoteRemigio, normalizeSessionDates } from '../db/turso';
+import { syncItemToRemote, fetchRemoteRemigio, normalizeSessionDates, canPullRemote } from '../db/turso';
+import { mergeRemigio } from '../db/merge';
 
 export type RemigioScreen = 'list' | 'new' | 'session' | 'settings';
 
@@ -32,13 +35,12 @@ interface RemigioState {
   openSession: (id: string) => void;
 
   create: (config: NewSessionConfig) => string;
-  addRound: (sessionId: string, points: { playerId: string; points: number }[]) => void;
+  /** `winnerId` desempata si varios jugadores comparten la puntuación mínima. */
+  addRound: (sessionId: string, points: { playerId: string; points: number }[], winnerId?: string) => void;
   updateLastRound: (sessionId: string, points: { playerId: string; points: number }[]) => void;
   setStatus: (sessionId: string, status: RemigioSession['status']) => void;
   remove: (id: string) => void;
 }
-
-const ts = (s: RemigioSession) => new Date(s.updated_at ?? s.created_at).getTime();
 
 function sortByDate(sessions: RemigioSession[]) {
   return [...sessions].sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
@@ -49,57 +51,85 @@ export const useRemigioStore = create<RemigioState>()((set, get) => {
   // pueden invocar syncAll casi al mismo tiempo).
   let syncing = false;
 
-  // Persiste localmente y sube a Turso en tiempo real. Al confirmar la subida
-  // marca la partida como sincronizada (synced) tanto en memoria como en local.
+  // Las subidas van en fila: dos rondas seguidas no pueden llegar al remoto en
+  // orden inverso, ni un borrado adelantarse a la subida que lo precede.
+  let remoteQueue: Promise<unknown> = Promise.resolve();
+  const enqueue = <T,>(job: () => Promise<T>): Promise<T> => {
+    const run = remoteQueue.then(job, job);
+    remoteQueue = run.catch(() => {});
+    return run;
+  };
+
+  // Sube la versión ACTUAL de la partida y la marca como sincronizada, salvo
+  // que haya cambiado mientras viajaba. Sin conexión queda `synced:false` y se
+  // reintenta en syncAll.
+  const push = (id: string) =>
+    enqueue(async () => {
+      const session = get().sessions.find((s) => s.id === id);
+      if (!session || session.synced) return;
+      if (!(await syncItemToRemote('remigio', session, false))) return;
+      const current = get().sessions.find((s) => s.id === id);
+      if (current !== session) return;
+      const synced = { ...session, synced: true };
+      set((s) => ({ sessions: s.sessions.map((x) => (x.id === id ? synced : x)) }));
+      await saveRemigioSession(synced);
+    }).catch((e) => console.error('Error syncing remigio session:', e));
+
   const persistAndPush = (session: RemigioSession) => {
     saveRemigioSession(session).catch((e) => console.error('Error saving remigio session:', e));
-    syncItemToRemote('remigio', session, false)
-      .then((ok) => {
-        if (!ok) return;
-        set((s) => {
-          const sessions = s.sessions.map((x) => (x.id === session.id ? { ...x, synced: true } : x));
-          const updated = sessions.find((x) => x.id === session.id);
-          if (updated) saveRemigioSession(updated).catch(() => {});
-          return { sessions };
-        });
-      })
-      .catch(() => {/* offline: queda synced:false y se reintenta en syncAll */});
+    push(session.id);
+  };
+
+  // Borra en el remoto (que deja su propia lápida para el resto de
+  // dispositivos) y, solo entonces, olvida la lápida local.
+  const pushDelete = (id: string) =>
+    enqueue(async () => {
+      if (await syncItemToRemote('remigio', { id }, true)) await updateRemigioTombstones({ remove: [id] });
+    }).catch((e) => console.error('Error deleting remote remigio session:', e));
+
+  // Partidas históricas de brisca-app, una sola vez por dispositivo. El import
+  // es dinámico para no cargar ~1800 líneas si no hacen falta.
+  const importSeed = async () => {
+    const { remigioSeed } = await import('../remigio/seed');
+    await importRemigioSeedOnce(remigioSeed.map(normalizeSessionDates));
+    const stored = (await loadRemigioSessions()).map(normalizeSessionDates);
+    set((s) => {
+      const known = new Set(s.sessions.map((x) => x.id));
+      return { sessions: sortByDate([...s.sessions, ...stored.filter((x) => !known.has(x.id))]) };
+    });
   };
 
   const doSyncAll = async () => {
-    const tombstones = new Set(await getRemigioTombstones());
     const remote = await fetchRemoteRemigio();
-    if (remote === null) {
-      // Fallo de red/credenciales: NO confundir con remoto vacío. Se
-      // conservan el estado local y los pendientes para reintentar después.
-      return;
+    // Fallo de red/credenciales: NO confundir con remoto vacío. Se conservan
+    // el estado local y los pendientes para reintentar después.
+    if (remote === null) return;
+
+    // En un dispositivo nuevo el remoto manda: importar el histórico encima
+    // devolvería a la vida partidas que ya se habían borrado.
+    if (!(await isRemigioSeedImported())) {
+      if (remote.sessions.length === 0 && remote.deleted.size === 0) await importSeed();
+      else await markRemigioSeedImported();
     }
 
-    const byId = new Map<string, RemigioSession>();
-    get().sessions.forEach((s) => byId.set(s.id, s));
-    for (const r of remote) {
-      if (tombstones.has(r.id)) continue; // borrada localmente, no resucitar
-      const local = byId.get(r.id);
-      if (!local || ts(r) > ts(local)) byId.set(r.id, r);
-    }
+    const pendingDeletes = await getRemigioTombstones();
+    const before = new Set<unknown>(get().sessions);
+    const { merged, removed } = mergeRemigio(
+      get().sessions,
+      remote.sessions,
+      new Set([...pendingDeletes, ...remote.deleted]),
+    );
+    const sessions = sortByDate(merged);
+    set({ sessions });
+    await Promise.all([
+      ...sessions.filter((s) => !before.has(s)).map((s) => saveRemigioSession(s)),
+      ...removed.map((id) => deleteRemigioSession(id)),
+    ]);
 
-    const merged = sortByDate([...byId.values()]);
-    set({ sessions: merged });
-    await Promise.all(merged.map((s) => saveRemigioSession(s).catch(() => {})));
-
-    // Subir partidas locales aún no sincronizadas.
-    const pending = merged.filter((s) => !s.synced);
-    await Promise.all(pending.map((s) => persistAndPush(s)));
-
-    // Reintentar borrados pendientes.
-    if (tombstones.size > 0) {
-      const stillPending: string[] = [];
-      for (const id of tombstones) {
-        const ok = await syncItemToRemote('remigio', { id }, true).catch(() => false);
-        if (!ok) stillPending.push(id);
-      }
-      await setRemigioTombstones(stillPending);
-    }
+    await Promise.all([
+      ...sessions.filter((s) => !s.synced).map((s) => push(s.id)),
+      ...pendingDeletes.map((id) => pushDelete(id)),
+    ]);
   };
 
   return {
@@ -110,30 +140,31 @@ export const useRemigioStore = create<RemigioState>()((set, get) => {
     activeSessionId: null,
 
     load: async () => {
-      // Importa (una sola vez) las partidas históricas migradas de brisca-app.
-      // Import dinámico: el seed (~1800 líneas) no debe viajar en el bundle
-      // inicial. Solo se descarga si aún no se ha importado.
-      const { remigioSeed } = await import('../remigio/seed');
-      // Las fechas se normalizan a ISO porque el seed contiene valores sin zona.
-      await importRemigioSeedOnce(remigioSeed.map(normalizeSessionDates)).catch((e) =>
-        console.error('Error importing remigio seed:', e)
-      );
-      // La carga también normaliza: instalações previas ya tienen fechas
-      // legacy guardadas en IndexedDB.
+      // La carga normaliza fechas: instalaciones previas tienen valores sin zona.
       const loaded = await loadRemigioSessions();
-      const sessions = sortByDate(loaded.map(normalizeSessionDates));
-      set({ sessions, hydrated: true });
-      // Sincroniza con Turso (pull + push) sin bloquear el render inicial.
-      get().syncAll();
+      set({ sessions: sortByDate(loaded.map(normalizeSessionDates)) });
+      // Con remoto, el histórico se decide en syncAll (ver doSyncAll).
+      if (!canPullRemote()) {
+        await importSeed().catch((e) => console.error('Error importing remigio seed:', e));
+      }
+      set({ hydrated: true });
     },
 
     // Sincronización bidireccional con Turso: descarga lo remoto, fusiona por
     // last-write-wins (updated_at) y sube lo local pendiente y los borrados.
+    // Nunca antes de hidratar: pisaría cambios locales aún sin leer.
     syncAll: async () => {
-      if (syncing) return;
+      if (syncing || !get().hydrated) return;
+      if (!canPullRemote()) {
+        // Backend intermedio: no hay descarga, solo subir lo pendiente.
+        get().sessions.filter((s) => !s.synced).forEach((s) => push(s.id));
+        return;
+      }
       syncing = true;
       try {
         await doSyncAll();
+      } catch (e) {
+        console.error('Error syncing remigio sessions:', e);
       } finally {
         syncing = false;
       }
@@ -153,14 +184,12 @@ export const useRemigioStore = create<RemigioState>()((set, get) => {
       return session.id;
     },
 
-    addRound: (sessionId, points) => {
+    addRound: (sessionId, points, winnerId) => {
       let updated: RemigioSession | null = null;
       set((s) => {
         const sessions = s.sessions.map((sess) => {
           if (sess.id !== sessionId) return sess;
-          const next = applyRound(sess, points);
-          // applyRound puede devolver un clon sin cambios (ronda sin
-          // activos): solo persistimos si realmente cambió algo.
+          const next = applyRound(sess, points, { preferredWinnerId: winnerId });
           if (next !== sess) updated = next;
           return next;
         });
@@ -203,26 +232,9 @@ export const useRemigioStore = create<RemigioState>()((set, get) => {
         activeSessionId: s.activeSessionId === id ? null : s.activeSessionId,
         screen: s.activeSessionId === id ? 'list' : s.screen,
       }));
-      deleteRemigioSession(id).catch((e) => console.error('Error deleting remigio session:', e));
-      // Tombstone SIEMPRE y permanente: aunque el borrado remoto tenga éxito,
-      // otro dispositivo que aún tenga la partida podría subirla de nuevo en
-      // su próximo push. El tombstone evita resurrecciones (y el ping-pong de
-      // borrar/subir). Los ids son uuid, así que una partida nueva legítima
-      // nunca colisiona con un tombstone.
-      const addTombstone = async () => {
-        try {
-          const t = await getRemigioTombstones();
-          if (!t.includes(id)) await setRemigioTombstones([...t, id]);
-        } catch (e) {
-          console.error('Error registering tombstone:', e);
-        }
-      };
-      addTombstone();
-      syncItemToRemote('remigio', { id }, true)
-        .then((ok) => {
-          if (!ok) {/* el tombstone ya está registrado; se reintenta en syncAll */}
-        })
-        .catch(() => {/* offline: idem */});
+      Promise.all([deleteRemigioSession(id), updateRemigioTombstones({ add: [id] })])
+        .catch((e) => console.error('Error deleting remigio session:', e))
+        .then(() => pushDelete(id));
     },
   };
 });

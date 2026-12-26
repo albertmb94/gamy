@@ -40,6 +40,11 @@ function getTursoClient(): Client | null {
   return tursoClient;
 }
 
+/** ¿Hay un remoto del que se pueda DESCARGAR estado? (solo Turso directo). */
+export function canPullRemote(): boolean {
+  return getTursoClient() !== null;
+}
+
 /**
  * Asegura el esquema remoto una sola vez por sesión. El resultado (éxito o
  * fracaso) se cachea: en éxito se evita repetir el batch DDL en cada
@@ -49,7 +54,8 @@ let schemaPromise: Promise<boolean> | null = null;
 
 export async function ensureSchema(): Promise<boolean> {
   if (schemaPromise) return schemaPromise;
-  schemaPromise = doEnsureSchema().catch(() => {
+  schemaPromise = doEnsureSchema().catch((e) => {
+    console.error('Error ensuring Turso schema:', e);
     schemaPromise = null;
     return false;
   });
@@ -59,8 +65,7 @@ export async function ensureSchema(): Promise<boolean> {
 async function doEnsureSchema(): Promise<boolean> {
   const client = getTursoClient();
   if (!client) return false;
-  try {
-    await client.batch([
+  await client.batch([
       `CREATE TABLE IF NOT EXISTS games (
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
@@ -75,14 +80,16 @@ async function doEnsureSchema(): Promise<boolean> {
         difficulty INTEGER,
         duration INTEGER,
         is_favorite INTEGER DEFAULT 0,
-        created_at TEXT
+        created_at TEXT,
+        updated_at TEXT
       );`,
       `CREATE TABLE IF NOT EXISTS players (
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
         color TEXT NOT NULL,
         avatar TEXT,
-        created_at TEXT
+        created_at TEXT,
+        updated_at TEXT
       );`,
       `CREATE TABLE IF NOT EXISTS matches (
         id TEXT PRIMARY KEY,
@@ -94,7 +101,8 @@ async function doEnsureSchema(): Promise<boolean> {
         winner_id TEXT,
         first_player_id TEXT,
         synced BOOLEAN DEFAULT FALSE,
-        created_at TEXT
+        created_at TEXT,
+        updated_at TEXT
       );`,
       `CREATE TABLE IF NOT EXISTS player_achievements (
         achievement_id TEXT NOT NULL,
@@ -113,18 +121,26 @@ async function doEnsureSchema(): Promise<boolean> {
         ended_at TEXT,
         winner_id TEXT
       );`,
-    ], 'write');
-    // Migración: añadir columna is_favorite si la tabla ya existía sin ella.
+      // Lápidas: sin ellas un borrado hecho en un dispositivo no llega a los
+      // demás, que conservan su copia y pueden volver a subirla.
+      `CREATE TABLE IF NOT EXISTS deleted_items (
+        type TEXT NOT NULL,
+        id TEXT NOT NULL,
+        deleted_at TEXT NOT NULL,
+        PRIMARY KEY (type, id)
+      );`,
+  ], 'write');
+  // Migraciones aditivas para tablas creadas por versiones anteriores.
+  const addColumn = async (table: string, definition: string) => {
     try {
-      await client.execute('ALTER TABLE games ADD COLUMN is_favorite INTEGER DEFAULT 0');
-    } catch {
-      // La columna ya existe, ignorar.
+      await client.execute(`ALTER TABLE ${table} ADD COLUMN ${definition}`);
+    } catch (e) {
+      if (!/duplicate column/i.test(String(e))) throw e;
     }
-    return true;
-  } catch (e) {
-    console.error('Error ensuring Turso schema:', e);
-    return false;
-  }
+  };
+  await addColumn('games', 'is_favorite INTEGER DEFAULT 0');
+  await Promise.all(['games', 'players', 'matches'].map((t) => addColumn(t, 'updated_at TEXT')));
+  return true;
 }
 
 export async function checkRemoteConnection(): Promise<DbStatus> {
@@ -132,7 +148,7 @@ export async function checkRemoteConnection(): Promise<DbStatus> {
   const client = getTursoClient();
   if (client) {
     try {
-      await ensureSchema();
+      if (!(await ensureSchema())) return 'disconnected';
       await client.execute('SELECT 1');
       return 'connected';
     } catch (e) {
@@ -174,12 +190,13 @@ export function startDbMonitor(cb: (status: DbStatus) => void) {
  * en el remoto. Evita insertar filas corruptas (p. ej. desde snapshots
  * parciales o colas heredadas).
  */
-function isValidRemotePayload(type: string, p: Record<string, unknown>): boolean {
+export function isValidRemotePayload(type: string, p: Record<string, unknown>): boolean {
+  // Los logros no tienen `id`: su clave es (achievementId, playerId).
+  if (type === 'achievement') return typeof p.achievementId === 'string' && typeof p.playerId === 'string';
   if (typeof p.id !== 'string' || !p.id) return false;
   if (type === 'game') return typeof p.name === 'string' && !!p.name;
   if (type === 'player') return typeof p.name === 'string' && !!p.name && typeof p.color === 'string';
   if (type === 'match') return typeof p.gameId === 'string' && typeof p.date === 'string' && Array.isArray(p.playerIds);
-  if (type === 'achievement') return typeof p.achievementId === 'string' && typeof p.playerId === 'string';
   if (type === 'remigio') return true;
   return false;
 }
@@ -203,19 +220,24 @@ export async function syncItemToRemote(
   const client = getTursoClient();
   if (client) {
     try {
-      await ensureSchema();
+      if (!(await ensureSchema())) return false;
 
       if (isDelete) {
-        if (type === 'game') await client.execute({ sql: 'DELETE FROM games WHERE id = ?', args: inArgs(p.id) });
-        else if (type === 'player') await client.execute({ sql: 'DELETE FROM players WHERE id = ?', args: inArgs(p.id) });
-        else if (type === 'match') await client.execute({ sql: 'DELETE FROM matches WHERE id = ?', args: inArgs(p.id) });
-        else if (type === 'achievement') {
+        if (type === 'achievement') {
           await client.execute({
             sql: 'DELETE FROM player_achievements WHERE achievement_id = ? AND player_id = ?',
             args: inArgs(p.achievementId, p.playerId),
           });
+          return true;
         }
-        else if (type === 'remigio') await client.execute({ sql: 'DELETE FROM remigio_sessions WHERE id = ?', args: inArgs(p.id) });
+        const table = { game: 'games', player: 'players', match: 'matches', remigio: 'remigio_sessions' }[type];
+        await client.batch([
+          { sql: `DELETE FROM ${table} WHERE id = ?`, args: inArgs(p.id) },
+          {
+            sql: 'INSERT OR REPLACE INTO deleted_items (type, id, deleted_at) VALUES (?, ?, ?)',
+            args: inArgs(type, p.id, new Date().toISOString()),
+          },
+        ], 'write');
         return true;
       }
 
@@ -223,8 +245,8 @@ export async function syncItemToRemote(
         const game = p as any;
         await client.execute({
           sql: `INSERT OR REPLACE INTO games
-            (id, name, image_url, types, is_expansion, base_game_id, expansion_ids, scoring_template, allow_special_victory, special_victory_types, difficulty, duration, is_favorite, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            (id, name, image_url, types, is_expansion, base_game_id, expansion_ids, scoring_template, allow_special_victory, special_victory_types, difficulty, duration, is_favorite, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           args: [
             game.id,
             game.name,
@@ -240,20 +262,21 @@ export async function syncItemToRemote(
             game.duration ?? null,
             game.isFavorite ? 1 : 0,
             game.createdAt,
+            game.updatedAt ?? game.createdAt,
           ],
         });
       } else if (type === 'player') {
         const player = p as any;
         await client.execute({
-          sql: `INSERT OR REPLACE INTO players (id, name, color, avatar, created_at) VALUES (?, ?, ?, ?, ?)`,
-          args: [player.id, player.name, player.color, player.avatar ?? null, player.createdAt],
+          sql: `INSERT OR REPLACE INTO players (id, name, color, avatar, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)`,
+          args: [player.id, player.name, player.color, player.avatar ?? null, player.createdAt, player.updatedAt ?? player.createdAt],
         });
       } else if (type === 'match') {
         const match = p as any;
         await client.execute({
           sql: `INSERT OR REPLACE INTO matches
-            (id, game_id, date, player_ids, active_expansion_ids, player_scores, winner_id, first_player_id, synced, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            (id, game_id, date, player_ids, active_expansion_ids, player_scores, winner_id, first_player_id, synced, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           args: [
             match.id,
             match.gameId,
@@ -263,8 +286,9 @@ export async function syncItemToRemote(
             JSON.stringify(match.playerScores ?? []),
             match.winnerId ?? null,
             match.firstPlayerId ?? null,
-            match.synced ? 1 : 0,
+            1,
             match.createdAt,
+            match.updatedAt ?? match.createdAt,
           ],
         });
       } else if (type === 'achievement') {
@@ -333,6 +357,8 @@ export interface RemoteState {
   players: Player[];
   matches: MatchRecord[];
   playerAchievements: PlayerAchievement[];
+  /** Ids borrados en cualquier dispositivo, por tipo. */
+  deleted: Record<'game' | 'player' | 'match', Set<string>>;
 }
 
 /**
@@ -342,19 +368,16 @@ export interface RemoteState {
  */
 export async function fetchRemoteState(): Promise<RemoteState | null> {
   const client = getTursoClient();
-  if (!client) {
-    // Sin configuración remota no hay nada que descargar; el llamador lo
-    // trata como "remoto vacío" legítimo.
-    return { games: [], players: [], matches: [], playerAchievements: [] };
-  }
+  if (!client) return null; // ver canPullRemote()
 
   try {
-    await ensureSchema();
-    const [gamesRes, playersRes, matchesRes, achievementsRes] = await Promise.all([
+    if (!(await ensureSchema())) return null;
+    const [gamesRes, playersRes, matchesRes, achievementsRes, deletedRes] = await Promise.all([
       client.execute('SELECT * FROM games'),
       client.execute('SELECT * FROM players'),
       client.execute('SELECT * FROM matches'),
       client.execute('SELECT * FROM player_achievements'),
+      client.execute("SELECT type, id FROM deleted_items WHERE type <> 'remigio'"),
     ]);
 
     const games: Game[] = (gamesRes.rows as any[]).map(row => ({
@@ -372,6 +395,7 @@ export async function fetchRemoteState(): Promise<RemoteState | null> {
       duration: row.duration ?? undefined,
       isFavorite: Boolean(row.is_favorite),
       createdAt: row.created_at,
+      updatedAt: row.updated_at ?? undefined,
     }));
 
     const players: Player[] = (playersRes.rows as any[]).map(row => ({
@@ -380,6 +404,7 @@ export async function fetchRemoteState(): Promise<RemoteState | null> {
       color: row.color,
       avatar: row.avatar ?? undefined,
       createdAt: row.created_at,
+      updatedAt: row.updated_at ?? undefined,
     }));
 
     const matches: MatchRecord[] = (matchesRes.rows as any[]).map(row => ({
@@ -393,6 +418,7 @@ export async function fetchRemoteState(): Promise<RemoteState | null> {
       firstPlayerId: row.first_player_id ?? undefined,
       synced: true,
       createdAt: row.created_at,
+      updatedAt: row.updated_at ?? undefined,
     }));
 
     const playerAchievements: PlayerAchievement[] = (achievementsRes.rows as any[]).map(row => ({
@@ -402,20 +428,28 @@ export async function fetchRemoteState(): Promise<RemoteState | null> {
       matchId: row.match_id ?? undefined,
     }));
 
-    return { games, players, matches, playerAchievements };
+    const deleted: RemoteState['deleted'] = { game: new Set(), player: new Set(), match: new Set() };
+    for (const row of deletedRes.rows as any[]) {
+      deleted[row.type as keyof typeof deleted]?.add(String(row.id));
+    }
+
+    return { games, players, matches, playerAchievements, deleted };
   } catch (e) {
     console.error('Error fetching remote state:', e);
     return null;
   }
 }
 
-/** Descarga las partidas de Remigio almacenadas en Turso. `null` si falla. */
-export async function fetchRemoteRemigio(): Promise<RemigioSession[] | null> {
+/** Descarga las partidas de Remigio y las borradas. `null` si falla. */
+export async function fetchRemoteRemigio(): Promise<{ sessions: RemigioSession[]; deleted: Set<string> } | null> {
   const client = getTursoClient();
-  if (!client) return [];
+  if (!client) return null; // ver canPullRemote()
   try {
-    await ensureSchema();
-    const res = await client.execute('SELECT data FROM remigio_sessions');
+    if (!(await ensureSchema())) return null;
+    const [res, deletedRes] = await Promise.all([
+      client.execute('SELECT data FROM remigio_sessions'),
+      client.execute("SELECT id FROM deleted_items WHERE type = 'remigio'"),
+    ]);
     const sessions = (res.rows as any[])
       .map((row) => safeJson<RemigioSession | null>(row.data, null))
       .filter((s): s is RemigioSession => !!s && typeof s.id === 'string')
@@ -423,7 +457,10 @@ export async function fetchRemoteRemigio(): Promise<RemigioSession[] | null> {
     // Normaliza fechas no ISO heredadas del seed de brisca-app (p. ej.
     // "2026-05-24 14:24:59" sin zona) para que el LWW compare tiempos
     // equivalentes.
-    return sessions.map(normalizeSessionDates);
+    return {
+      sessions: sessions.map(normalizeSessionDates),
+      deleted: new Set((deletedRes.rows as any[]).map((row) => String(row.id))),
+    };
   } catch (e) {
     console.error('Error fetching remote remigio sessions:', e);
     return null;

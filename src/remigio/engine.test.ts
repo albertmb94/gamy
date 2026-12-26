@@ -192,3 +192,61 @@ describe('getSettlements', () => {
     expect(winner.balance).toBe(2);
   });
 });
+
+describe('regresiones', () => {
+  const pts = (s: ReturnType<typeof createSession>, ...points: number[]) =>
+    s.players.map((p, i) => ({ playerId: p.id, points: points[i] }));
+
+  it('el jugador sin puntos escritos gana aunque otro también tenga 0', () => {
+    const s = createSession(baseConfig());
+    const next = applyRound(s, pts(s, 0, 7, 0), { preferredWinnerId: s.players[2].id });
+    expect(next.rounds[0].winner_id).toBe(s.players[2].id);
+  });
+
+  it('el desempate nunca da la ronda a quien tiene más puntos', () => {
+    const s = createSession(baseConfig());
+    const next = applyRound(s, pts(s, 1, 7, 3), { preferredWinnerId: s.players[1].id });
+    expect(next.rounds[0].winner_id).toBe(s.players[0].id);
+  });
+
+  it('editar la última ronda conserva las anteriores tal cual', () => {
+    let s = createSession(baseConfig());
+    s = applyRound(s, pts(s, 0, 7, 0), { preferredWinnerId: s.players[2].id });
+    s = applyRound(s, pts(s, 5, 0, 9));
+    const edited = editLastRound(s, pts(s, 5, 4, 0));
+    expect(edited.rounds[0].id).toBe(s.rounds[0].id);
+    expect(edited.rounds[0].completed_at).toBe(s.rounds[0].completed_at);
+    expect(edited.rounds[0].winner_id).toBe(s.players[2].id);
+    expect(edited.rounds[1].winner_id).toBe(s.players[2].id);
+  });
+
+  it('una errata que terminó la partida se puede corregir', () => {
+    let s = createSession(baseConfig());
+    s = applyRound(s, pts(s, 0, 200, 300));
+    expect(s.status).toBe('finished');
+    const fixed = editLastRound(s, pts(s, 0, 20, 30));
+    expect(fixed.status).toBe('in_progress');
+    expect(fixed.winner_id).toBeUndefined();
+    expect(fixed.players.every((p) => p.status === 'active')).toBe(true);
+    expect(fixed.transactions.every((t) => t.type === 'round_payment')).toBe(true);
+  });
+
+  it('corregir una ronda no reanuda una partida pausada', () => {
+    let s = createSession(baseConfig());
+    s = { ...applyRound(s, pts(s, 0, 2, 3)), status: 'paused' };
+    expect(editLastRound(s, pts(s, 0, 4, 3)).status).toBe('paused');
+  });
+
+  it('los céntimos cuadran a cero exacto', () => {
+    let s = createSession(baseConfig({ pricePerRound: 0.1, playerNames: ['A', 'B', 'C', 'D'] }));
+    s = applyRound(s, pts(s, 0, 1, 1, 1)); // A +0.30
+    for (const w of [1, 2, 3]) s = applyRound(s, s.players.map((p, i) => ({ playerId: p.id, points: i === w ? 0 : 1 })));
+    s.players.forEach((p) => expect(getBalance(s, p.id)).toBe(0));
+  });
+
+  it('si todos se pasan, los que no ganan quedan eliminados', () => {
+    const s = createSession(baseConfig({ targetScore: 10 }));
+    const next = applyRound(s, pts(s, 11, 12, 13));
+    expect(next.players.map((p) => p.status)).toEqual(['winner', 'eliminated', 'eliminated']);
+  });
+});

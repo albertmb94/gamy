@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ludotic-v2';
+const CACHE_NAME = 'ludotic-v3';
 const PRECACHE_ASSETS = [
   '/',
   '/index.html',
@@ -51,10 +51,13 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
 
+  // Otros orígenes (fuentes, portadas externas): que los gestione el navegador.
+  if (url.origin !== self.location.origin) return;
+
   // Same-origin navigations: network-first con fallback offline a la caché.
   // Así los usuarios reciben siempre la última versión de la app y la caché
   // solo cubre ausencia de red.
-  if (url.origin === self.location.origin && request.mode === 'navigate') {
+  if (request.mode === 'navigate') {
     event.respondWith(
       fetch(request)
         .then((response) => {
@@ -91,7 +94,7 @@ self.addEventListener('fetch', (event) => {
           }
           return response;
         })
-        .catch(() => cached);
+        .catch(() => cached || Response.error());
       return cached || refresh;
     }),
   );

@@ -370,9 +370,9 @@ export function computeDuelTotal(
   scores: Record<string, number>
 ): number {
   return categories.reduce((sum, cat) => {
-    if (!cat.metadata) return sum;
-    if (DUEL_PAD_EXCLUDED_METADATA.has(cat.metadata)) return sum;
-    if (cat.metadata === 'wonder_total') return sum;
+    // Una categoría propia sin metadato sí puntúa: el bloc le pinta casilla.
+    if (cat.metadata && DUEL_PAD_EXCLUDED_METADATA.has(cat.metadata)) return sum;
+    if (cat.metadata === 'wonder_total' || cat.id === 'total') return sum;
     const v = scores[cat.id];
     return sum + (typeof v === 'number' && !Number.isNaN(v) ? v : 0);
   }, 0);
@@ -429,11 +429,37 @@ export function orderedDuelCategories(
       out.push(cat);
     }
   });
+  // Filas propias (p. ej. de una expansión): siempre por encima del Total.
+  const extras: ScoreCategory[] = [];
   game.scoringTemplate.categories.forEach(c => {
-    if (!seen.has(c.id) && !isExcluded(c)) {
+    if (!seen.has(c.id) && !isExcluded(c) && c.metadata !== 'wonder_total') {
       seen.add(c.id);
-      out.push(c);
+      extras.push(c);
     }
   });
+  const totalIdx = out.findIndex(c => c.metadata === 'wonder_total');
+  out.splice(totalIdx >= 0 ? totalIdx : out.length, 0, ...extras);
   return out;
+}
+
+/**
+ * Lleva la plantilla de un 7 Wonders Duel al set canónico conservando los ids
+ * existentes, para no perder las puntuaciones de partidas históricas. Las
+ * categorías propias del usuario se mantienen. Idempotente.
+ */
+export function normalizeDuelGame(game: Game): Game {
+  return {
+    ...game,
+    scoringTemplate: {
+      ...game.scoringTemplate,
+      type: 'complex',
+      layout: 'duel-pad',
+      categories: orderedDuelCategories(game).map(c => {
+        const def = buildDuelPadCategories().find(d => d.metadata === c.metadata);
+        return def ? { ...c, name: def.name } : c;
+      }),
+    },
+    allowSpecialVictory: true,
+    specialVictoryTypes: Array.from(new Set([...(game.specialVictoryTypes || []), ...SUPREMACY_TYPES])),
+  };
 }

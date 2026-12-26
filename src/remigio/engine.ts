@@ -54,6 +54,14 @@ function clone(session: RemigioSession): RemigioSession {
   return JSON.parse(JSON.stringify(session));
 }
 
+export interface ApplyRoundOptions {
+  /** Desempata a favor de este jugador si comparte la puntuación más baja. */
+  preferredWinnerId?: string;
+  /** Conserva identidad y fecha al recalcular una ronda ya registrada. */
+  roundId?: string;
+  completedAt?: string;
+}
+
 /**
  * Aplica una ronda a la partida y devuelve una nueva sesión con:
  * - puntuaciones acumuladas y rondas ganadas actualizadas
@@ -66,27 +74,32 @@ function clone(session: RemigioSession): RemigioSession {
 export function applyRound(
   prev: RemigioSession,
   roundPoints: { playerId: string; points: number }[],
+  options: ApplyRoundOptions = {},
 ): RemigioSession {
+  if (prev.status === 'finished') return prev;
   const session = clone(prev);
+  const now = options.completedAt ?? new Date().toISOString();
   const game = session;
 
   // Solo jugadores activos participan.
   const activePoints = roundPoints.filter((rp) =>
     session.players.some((p) => p.id === rp.playerId && p.status === 'active'),
   );
-  if (activePoints.length === 0) return session;
+  if (activePoints.length === 0) return prev;
 
   // Gana la ronda quien menos puntos obtiene.
-  const winner = activePoints.reduce((min, curr) => (curr.points < min.points ? curr : min));
+  const lowest = Math.min(...activePoints.map((rp) => rp.points));
+  const winners = activePoints.filter((rp) => rp.points === lowest);
+  const winner = winners.find((rp) => rp.playerId === options.preferredWinnerId) ?? winners[0];
 
   const roundNumber = session.rounds.length + 1;
-  const roundId = uuid();
+  const roundId = options.roundId ?? uuid();
 
   session.rounds.push({
     id: roundId,
     round_number: roundNumber,
     winner_id: winner.playerId,
-    completed_at: new Date().toISOString(),
+    completed_at: now,
     scores: activePoints.map((rp) => ({
       id: uuid(),
       game_player_id: rp.playerId,
@@ -118,7 +131,7 @@ export function applyRound(
       type: 'round_payment',
       amount: game.price_per_round,
       round_number: roundNumber,
-      created_at: new Date().toISOString(),
+      created_at: now,
     });
   }
 
@@ -136,7 +149,7 @@ export function applyRound(
   const settleWinner = (winnerPlayer: RemigioPlayer) => {
     winnerPlayer.status = 'winner';
     session.status = 'finished';
-    session.ended_at = new Date().toISOString();
+    session.ended_at = now;
     session.winner_id = winnerPlayer.id;
 
     for (const player of session.players) {
@@ -147,7 +160,7 @@ export function applyRound(
         recipient_id: winnerPlayer.id,
         type: 'game_payment',
         amount: game.price_per_game,
-        created_at: new Date().toISOString(),
+        created_at: now,
       });
       if (player.reentry_count > 0) {
         session.transactions.push({
@@ -156,7 +169,7 @@ export function applyRound(
           recipient_id: winnerPlayer.id,
           type: 'reentry_payment',
           amount: game.price_per_reentry * player.reentry_count,
-          created_at: new Date().toISOString(),
+          created_at: now,
         });
       }
     }
@@ -169,6 +182,7 @@ export function applyRound(
     const bestPlayer = overTarget.reduce((min, p) =>
       p.current_score < min.current_score ? p : min,
     );
+    for (const player of overTarget) player.status = 'eliminated';
     settleWinner(bestPlayer);
   } else {
     for (const player of overTarget) {
@@ -196,6 +210,9 @@ export function applyRound(
   return session;
 }
 
+/** Redondea a céntimos: 0.1 + 0.2 no debe dejar un saldo de 0.00000004 €. */
+const cents = (n: number): number => Math.round(n * 100) / 100 || 0;
+
 export function getBalance(session: RemigioSession, playerId: string): number {
   const received = session.transactions
     .filter((t) => t.recipient_id === playerId)
@@ -203,7 +220,7 @@ export function getBalance(session: RemigioSession, playerId: string): number {
   const paid = session.transactions
     .filter((t) => t.game_player_id === playerId)
     .reduce((sum, t) => sum + (t.amount || 0), 0);
-  return received - paid;
+  return cents(received - paid);
 }
 
 export function getSettlements(session: RemigioSession): RemigioSettlement[] {
@@ -214,7 +231,7 @@ export function getSettlements(session: RemigioSession): RemigioSettlement[] {
     const received = session.transactions
       .filter((t) => t.recipient_id === player.id)
       .reduce((sum, t) => sum + (t.amount || 0), 0);
-    return { player, paid, received, balance: received - paid };
+    return { player, paid: cents(paid), received: cents(received), balance: cents(received - paid) };
   });
 }
 
@@ -263,7 +280,11 @@ export function replaySession(
       playerId: s.game_player_id,
       points: s.points,
     }));
-    rebuilt = applyRound(rebuilt, points);
+    rebuilt = applyRound(rebuilt, points, {
+      preferredWinnerId: round.winner_id,
+      roundId: round.id,
+      completedAt: round.completed_at,
+    });
   }
   return rebuilt;
 }
@@ -278,9 +299,15 @@ export function editLastRound(
   newPoints: { playerId: string; points: number }[],
 ): RemigioSession {
   if (prev.rounds.length === 0) return clone(prev);
-  const roundsToKeep = prev.rounds.slice(0, -1);
-  const rebuilt = replaySession(prev, roundsToKeep);
-  return applyRound(rebuilt, newPoints);
+  const last = prev.rounds[prev.rounds.length - 1];
+  const rebuilt = replaySession(prev, prev.rounds.slice(0, -1));
+  const next = applyRound(rebuilt, newPoints, {
+    preferredWinnerId: last.winner_id,
+    roundId: last.id,
+    completedAt: last.completed_at,
+  });
+  // Corregir una ronda no reanuda por sí solo una partida pausada.
+  return prev.status === 'paused' && next.status !== 'finished' ? { ...next, status: 'paused' } : next;
 }
 
 export interface RemigioRoundSummaryRow {
@@ -312,7 +339,8 @@ export function getRoundSummary(
     const isWinner = round.winner_id === player.id;
     if (isWinner) {
       const losersCount = round.scores.filter((s) => s.game_player_id !== player.id).length;
-      return { player, paid: 0, received: losersCount * pricePerRound, net: losersCount * pricePerRound };
+      const won = cents(losersCount * pricePerRound);
+      return { player, paid: 0, received: won, net: won };
     }
     return { player, paid, received, net: received - paid };
   });

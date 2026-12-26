@@ -29,7 +29,7 @@ export default function DbIndicator() {
     <div className="flex items-center gap-2">
       <div className={`w-2.5 h-2.5 rounded-full ${color} ${dbStatus === 'reconnecting' ? 'animate-pulse' : ''}`} />
       <span className="text-xs text-muted-foreground hidden sm:inline">{label}</span>
-      {pendingSyncQueue.length > 0 && (
+      {dbStatus !== 'local' && pendingSyncQueue.length > 0 && (
         <button
           onClick={syncPendingItems}
           className="text-xs text-foreground hover:opacity-70 underline"
