@@ -2,21 +2,21 @@ import { useMemo, useState } from 'react';
 import { Crown, Pencil, Trash2, Save, X, Target, ScrollText, Spade, ArrowLeft, CalendarDays } from 'lucide-react';
 import { useStore } from '../store/useStore';
 import { useRemigioStore } from '../store/useRemigioStore';
-import { statusLabel } from '../remigio/engine';
+import { sessionPhase, statusLabel } from '../remigio/engine';
 import { cn } from '../utils/cn';
 import { useModalLock } from '../utils/useModalLock';
 import { ModalOverlay } from './ui/ModalOverlay';
 import { ConfirmDialog } from './ui/ConfirmDialog';
 import { Game, Player, PlayerScore, ScoreCategory } from '../types';
+import { computeTotal, leaders, matchCategories, sameScores, withScore, type Scores } from '../utils/scoring';
+import { GameImage } from './GameImage';
+import { ScoreInput } from './ScoreInput';
 import {
   DUEL_PAD_ROW_LABELS,
   SUPREMACY_TYPES,
-  computeDuelTotal,
   getDuelPadRowStyle,
   isDuelPadCategoryKind,
   isDuelPadGame,
-  mergeCategoriesById,
-  orderedDuelCategories,
   supremacyMetaFor,
 } from '../utils/duelPad';
 
@@ -29,9 +29,23 @@ interface MatchEditDraft {
   gameId: string;
   date: string; // valor para input datetime-local (hora local)
   playerIds: string[];
-  scores: Record<string, Record<string, number>>;
+  scores: Record<string, Scores>;
+  /** Elegido a mano; vacío = quien tenga más puntos. */
   winnerId: string;
   sup: { playerId: string; type: string } | null;
+}
+
+/** Partidas cuyo juego ya no existe: se pueden abrir, corregir y borrar. */
+function missingGame(id: string): Game {
+  return {
+    id,
+    name: 'Juego eliminado',
+    types: [],
+    isExpansion: false,
+    expansionIds: [],
+    scoringTemplate: { type: 'simple', categories: [] },
+    createdAt: '',
+  };
 }
 
 /** ISO → valor válido para <input type="datetime-local"> en hora local. */
@@ -51,7 +65,7 @@ export default function History() {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [filterGameId, setFilterGameId] = useState('');
 
-  const baseGames = games.filter(g => !g.isExpansion);
+  const baseGames = games.filter(g => !g.isExpansion || matches.some(m => m.gameId === g.id));
   const sortedMatches = useMemo(
     () => [...matches].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()),
     [matches],
@@ -75,17 +89,56 @@ export default function History() {
   const openRemigio = (id: string) => { openRemigioModule(); openRemigioSession(id); };
 
   const detailMatch = detailId ? matches.find(m => m.id === detailId) : null;
-  const detailGame = detailMatch ? games.find(g => g.id === detailMatch.gameId) : null;
+  const detailGame = detailMatch
+    ? games.find(g => g.id === detailMatch.gameId) ?? missingGame(detailMatch.gameId)
+    : null;
 
   // Bloquea el scroll de fondo mientras el detalle/edición está abierto.
   useModalLock(!!detailMatch);
 
   const formatDate = (d: string) => {
     const date = new Date(d);
-    return date.toLocaleDateString('es-ES', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+    return date.toLocaleDateString('es-ES', {
+      day: 'numeric',
+      month: 'short',
+      ...(date.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}),
+      hour: '2-digit',
+      minute: '2-digit',
+    });
   };
 
   const closeDetail = () => { setDetailId(null); setEditDraft(null); };
+
+  /** Categorías que puntúan; al cambiar de juego no se arrastran expansiones. */
+  const categoriesOf = (game: Game): ScoreCategory[] =>
+    matchCategories(
+      game,
+      detailMatch && game.id === detailMatch.gameId
+        ? detailMatch.activeExpansionIds.map(eid => games.find(g => g.id === eid))
+        : [],
+    );
+
+  /**
+   * Total de un jugador en el borrador. Si no se han tocado sus puntos se
+   * respeta el guardado: la plantilla del juego puede haber cambiado desde
+   * entonces y recalcularlo lo dejaría a 0.
+   */
+  const draftTotal = (draft: MatchEditDraft, game: Game, cats: ScoreCategory[], pid: string): number => {
+    const scores = draft.scores[pid] || {};
+    const stored = detailMatch?.playerScores.find(ps => ps.playerId === pid);
+    if (stored && draft.gameId === detailMatch?.gameId && sameScores(stored.scores, scores)) return stored.total;
+    return computeTotal(game, cats, scores);
+  };
+
+  const draftWinner = (draft: MatchEditDraft, game: Game): string => {
+    if (draft.sup) return draft.sup.playerId;
+    if (draft.winnerId) return draft.winnerId;
+    if (draft.playerIds.length === 0) return '';
+    const cats = categoriesOf(game);
+    const ahead = leaders(draft.playerIds.map(pid => ({ playerId: pid, total: draftTotal(draft, game, cats, pid) })));
+    // Un empate resuelto a mano se respeta mientras siga habiendo empate.
+    return ahead.find(pid => pid === detailMatch?.winnerId) ?? ahead[0];
+  };
 
   // ----- Edición completa de partidas -----
 
@@ -95,13 +148,17 @@ export default function History() {
     detailMatch.playerScores.forEach(ps => {
       scores[ps.playerId] = { ...ps.scores };
     });
+    // Un ganador que va en cabeza por puntos se deja en automático: si se
+    // corrige una puntuación, el ganador se actualiza con ella.
+    const byPoints = detailMatch.playerScores.length > 0 ? leaders(detailMatch.playerScores) : [];
+    const isAutomatic = byPoints.some(pid => pid === detailMatch.winnerId);
     const supEntry = detailMatch.playerScores.find(ps => ps.specialVictory);
     setEditDraft({
       gameId: detailMatch.gameId,
       date: toLocalInputValue(detailMatch.date),
       playerIds: [...detailMatch.playerIds],
       scores,
-      winnerId: detailMatch.winnerId || '',
+      winnerId: isAutomatic ? '' : detailMatch.winnerId || '',
       sup: supEntry ? { playerId: supEntry.playerId, type: supEntry.specialVictory as string } : null,
     });
   };
@@ -137,55 +194,29 @@ export default function History() {
     });
   };
 
-  const setDraftScore = (pid: string, catId: string, value: number) => {
+  const setDraftScore = (pid: string, catId: string, value: number | undefined) => {
     setEditDraft(prev => prev ? ({
       ...prev,
-      scores: { ...prev.scores, [pid]: { ...(prev.scores[pid] || {}), [catId]: value } },
+      scores: { ...prev.scores, [pid]: withScore(prev.scores[pid], catId, value) },
     }) : prev);
   };
 
   const saveEdit = () => {
     if (!detailMatch || !editDraft) return;
-    const editGame = games.find(g => g.id === editDraft.gameId);
-    if (!editGame || editDraft.playerIds.length === 0) return;
-
     const sameGame = editDraft.gameId === detailMatch.gameId;
-    const allCats: ScoreCategory[] = mergeCategoriesById(
-      editGame.scoringTemplate.categories,
-      ...(sameGame
-        ? detailMatch.activeExpansionIds.map(
-            eid => games.find(g => g.id === eid)?.scoringTemplate.categories ?? [],
-          )
-        : []),
-    );
-    const useDuelTotal = isDuelPadGame(editGame);
-
-    const computeTotal = (pid: string) => {
-      if (allCats.length === 0) return editDraft.scores[pid]?.['total'] || 0;
-      if (useDuelTotal) {
-        // Mismo criterio que el scorepad en juego y su fila Total.
-        return computeDuelTotal(allCats, editDraft.scores[pid] || {});
-      }
-      // La fila Total (wonder_total) es calculada: no se suma para evitar
-      // doble conteo con valores heredados de partidas antiguas.
-      return allCats.reduce((sum, cat) =>
-        cat.metadata === 'wonder_total' ? sum : sum + (editDraft.scores[pid]?.[cat.id] || 0), 0);
-    };
+    const editGame = games.find(g => g.id === editDraft.gameId) ?? (sameGame ? detailGame : null);
+    if (!editGame || editDraft.playerIds.length === 0) return;
+    const allCats = categoriesOf(editGame);
 
     const playerScores: PlayerScore[] = editDraft.playerIds.map(pid => ({
       playerId: pid,
       scores: editDraft.scores[pid] || {},
-      total: computeTotal(pid),
+      total: draftTotal(editDraft, editGame, allCats, pid),
       specialVictory: editDraft.sup && editDraft.sup.playerId === pid ? editDraft.sup.type : undefined,
     }));
 
-    let winnerId = editDraft.sup?.playerId || editDraft.winnerId || '';
-    if (!winnerId) {
-      let max = -Infinity;
-      playerScores.forEach(ps => {
-        if (ps.total > max) { max = ps.total; winnerId = ps.playerId; }
-      });
-    }
+    const winnerId = draftWinner(editDraft, editGame);
+    const firstPlayerId = detailMatch.firstPlayerId;
 
     const parsedDate = new Date(editDraft.date);
 
@@ -196,6 +227,7 @@ export default function History() {
       activeExpansionIds: sameGame ? detailMatch.activeExpansionIds : [],
       playerScores,
       winnerId: winnerId || undefined,
+      firstPlayerId: firstPlayerId && editDraft.playerIds.includes(firstPlayerId) ? firstPlayerId : undefined,
     });
     setEditDraft(null);
   };
@@ -238,7 +270,7 @@ export default function History() {
                 <div className="flex-1 min-w-0">
                   <p className="text-sm font-semibold text-foreground truncate">Remigio · {session.name}</p>
                   <p className="text-[11px] text-muted-foreground truncate">
-                    {statusLabel(session.status)} · {session.rounds.length} rondas {winner ? `· ${winner.guest_name}` : ''}
+                    {statusLabel(sessionPhase(session))} · {session.rounds.length} rondas {winner ? `· ${winner.guest_name}` : ''}
                   </p>
                 </div>
                 <span className="text-xs text-muted-foreground tabular-nums shrink-0">{formatDate(session.created_at)}</span>
@@ -256,16 +288,12 @@ export default function History() {
               className="w-full flex items-center gap-3 p-3 text-left hover:bg-secondary/60 transition-colors animate-fade-in">
               <span className="text-xs font-bold text-muted-foreground w-6 text-center tabular-nums">{String(idx + 1).padStart(2, '0')}</span>
               <div className="w-12 h-12 rounded-xl overflow-hidden shrink-0 bg-gradient-to-br from-zinc-100 to-zinc-200">
-                {game?.imageUrl ? (
-                  <img src={game.imageUrl} alt="" className="w-full h-full object-cover" />
-                ) : (
-                  <div className="w-full h-full flex items-center justify-center text-zinc-400">🎲</div>
-                )}
+                <GameImage game={game} compact />
               </div>
               <div className="flex-1 min-w-0">
-                <p className="text-sm font-semibold text-foreground truncate">{game?.name || 'Desconocido'}</p>
+                <p className="text-sm font-semibold text-foreground truncate">{game?.name || 'Juego eliminado'}</p>
                 <p className="text-[11px] text-muted-foreground truncate">
-                  {winner ? `${winner.name} · ` : ''}{match.playerIds.length} jugadores
+                  {winner ? `${winner.name} · ` : ''}{match.playerIds.length} {match.playerIds.length === 1 ? 'jugador' : 'jugadores'}
                   {match.activeExpansionIds.length > 0 ? ` · +${match.activeExpansionIds.length}` : ''}
                 </p>
               </div>
@@ -325,13 +353,7 @@ export default function History() {
             {editDraft && (() => {
               const draftGame = games.find(g => g.id === editDraft.gameId) ?? detailGame;
               const sameGame = editDraft.gameId === detailMatch.gameId;
-              const allCats: ScoreCategory[] = [...draftGame.scoringTemplate.categories];
-              if (sameGame) {
-                detailMatch.activeExpansionIds.forEach(eid => {
-                  const exp = games.find(g => g.id === eid);
-                  if (exp) allCats.push(...exp.scoringTemplate.categories);
-                });
-              }
+              const currentWinner = draftWinner(editDraft, draftGame);
               const gameOptions = [
                 { id: detailGame.id, name: detailGame.name },
                 ...baseGames.filter(g => g.id !== detailGame.id).map(g => ({ id: g.id, name: g.name })),
@@ -383,7 +405,7 @@ export default function History() {
 
                   <div>
                     <label className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground mb-1 block">Ganador</label>
-                    {isDuelPadGame(draftGame) && (
+                    {(isDuelPadGame(draftGame) || !!draftGame.specialVictoryTypes?.length) && (
                       <div className="flex flex-wrap gap-1.5 mb-2">
                         <button type="button"
                           onClick={() => updateDraft({ sup: null })}
@@ -403,14 +425,12 @@ export default function History() {
                       {editDraft.playerIds.map(pid => {
                         const player = players.find(p => p.id === pid);
                         if (!player) return null;
-                        const isWin = editDraft.sup
-                          ? editDraft.sup.playerId === pid
-                          : editDraft.winnerId === pid;
+                        const isWin = currentWinner === pid;
                         return (
                           <button key={pid} type="button"
                             onClick={() => {
                               if (editDraft.sup) {
-                                updateDraft({ sup: editDraft.sup.playerId === pid ? null : { ...editDraft.sup, playerId: pid } });
+                                updateDraft({ sup: { ...editDraft.sup, playerId: pid } });
                               } else {
                                 updateDraft({ winnerId: editDraft.winnerId === pid ? '' : pid });
                               }
@@ -422,7 +442,7 @@ export default function History() {
                       })}
                     </div>
                     {supWithoutWinner && (
-                      <p className="text-[11px] text-amber-600 mt-1">Elige qué jugador ganó por supremacía.</p>
+                      <p className="text-[11px] text-amber-600 mt-1">Elige qué jugador ganó por esta victoria.</p>
                     )}
                   </div>
                 </div>
@@ -431,26 +451,24 @@ export default function History() {
 
             {(() => {
               const draftGame = editDraft ? (games.find(g => g.id === editDraft.gameId) ?? detailGame) : detailGame;
-              const sameGame = !editDraft || editDraft.gameId === detailMatch.gameId;
-              const cats = sameGame
-                ? allCatsFor(draftGame, detailMatch, games)
-                : [...draftGame.scoringTemplate.categories];
+              const cats = categoriesOf(draftGame);
               if (isDuelPadGame(draftGame)) {
                 const rows = (editDraft ? editDraft.playerIds : detailMatch.playerIds).map(pid => {
                   const stored = detailMatch.playerScores.find(ps => ps.playerId === pid);
                   return {
                     playerId: pid,
                     scores: editDraft ? (editDraft.scores[pid] || {}) : (stored?.scores || {}),
-                    total: stored?.total || 0,
+                    total: editDraft ? draftTotal(editDraft, draftGame, cats, pid) : stored?.total || 0,
                   };
                 });
                 return (
                   <>
                     <DuelPadReadonly
                       game={draftGame}
+                      categories={cats}
                       playerRows={rows}
                       allPlayers={players}
-                      winnerId={editDraft ? (editDraft.sup?.playerId || editDraft.winnerId || undefined) : detailMatch.winnerId}
+                      winnerId={editDraft ? draftWinner(editDraft, draftGame) : detailMatch.winnerId}
                       editingScores={editDraft ? editDraft.scores : null}
                       onScoreChange={setDraftScore}
                     />
@@ -463,17 +481,13 @@ export default function History() {
               // mostrados (no de las puntuaciones almacenadas): así, al añadir
               // un jugador nuevo durante la edición, su fila aparece con inputs.
               const shownIds = editDraft ? editDraft.playerIds : detailMatch.playerIds;
-              const isSimple = draftGame.scoringTemplate.type === 'simple';
-              const rowTotal = (pid: string): number => {
-                const stored = detailMatch.playerScores.find(ps => ps.playerId === pid);
-                if (!editDraft) return stored?.total || 0;
-                const sc = editDraft.scores[pid] || {};
-                if (isSimple && cats.length === 0) return sc['total'] || 0;
-                return cats.reduce((sum, c) =>
-                  c.metadata === 'wonder_total' ? sum : sum + (sc[c.id] || 0), 0);
-              };
+              const singleCategory = cats.length === 1 ? cats[0] : undefined;
+              const rowTotal = (pid: string): number =>
+                editDraft
+                  ? draftTotal(editDraft, draftGame, cats, pid)
+                  : detailMatch.playerScores.find(ps => ps.playerId === pid)?.total || 0;
               const currentWinnerId = editDraft
-                ? (editDraft.sup?.playerId || editDraft.winnerId || undefined)
+                ? draftWinner(editDraft, draftGame)
                 : detailMatch.winnerId;
 
               const rows = shownIds
@@ -487,15 +501,16 @@ export default function History() {
                     : stored?.specialVictory;
                   return { playerId: pid, player, scores, total: rowTotal(pid), specialVictory };
                 })
-                .filter((r): r is NonNullable<typeof r> => !!r)
-                .sort((a, b) => b.total - a.total);
+                .filter((r): r is NonNullable<typeof r> => !!r);
+              // Al editar el orden es fijo: si no, las filas saltan al teclear.
+              if (!editDraft) rows.sort((a, b) => b.total - a.total);
 
               return (
                 <div className="space-y-2 mb-4">
                   {rows.map((row, idx) => (
                     <div key={row.playerId} className={cn('rounded-2xl p-3 border', row.playerId === currentWinnerId ? 'bg-amber-50 border-amber-200' : 'bg-secondary border-border')}>
                       <div className="flex items-center gap-2 mb-2">
-                        <span className="text-lg">{idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : `#${idx + 1}`}</span>
+                        <span className="text-lg">{editDraft ? '' : idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : `#${idx + 1}`}</span>
                         <div className="w-8 h-8 rounded-full flex items-center justify-center text-white text-xs font-bold"
                           style={{ backgroundColor: row.player.color }}>
                           {row.player.name.charAt(0).toUpperCase()}
@@ -506,15 +521,16 @@ export default function History() {
                         </span>
                       </div>
 
-                      {draftGame.scoringTemplate.type === 'complex' && !row.specialVictory && (
+                      {!singleCategory && !row.specialVictory && (
                         <div className="grid grid-cols-3 gap-1">
                           {cats.map(cat => (
                             <div key={cat.id} className="text-center">
                               <span className="text-[10px] text-muted-foreground block truncate">{cat.name}</span>
                               {editDraft ? (
-                                <input type="number" inputMode="numeric"
-                                  value={editDraft.scores[row.playerId]?.[cat.id] ?? 0}
-                                  onChange={e => setDraftScore(row.playerId, cat.id, parseInt(e.target.value) || 0)}
+                                <ScoreInput
+                                  aria-label={`${cat.name} de ${row.player.name}`}
+                                  value={editDraft.scores[row.playerId]?.[cat.id]}
+                                  onCommit={v => setDraftScore(row.playerId, cat.id, v)}
                                   className="w-full input-field text-center px-1 py-1 text-xs" />
                               ) : (
                                 <span className="text-xs text-foreground font-bold">{row.scores[cat.id] || 0}</span>
@@ -524,10 +540,11 @@ export default function History() {
                         </div>
                       )}
 
-                      {draftGame.scoringTemplate.type === 'simple' && editDraft && (
-                        <input type="number" inputMode="numeric"
-                          value={editDraft.scores[row.playerId]?.['total'] ?? ''}
-                          onChange={e => setDraftScore(row.playerId, 'total', parseInt(e.target.value) || 0)}
+                      {singleCategory && editDraft && !row.specialVictory && (
+                        <ScoreInput
+                          aria-label={`Puntuación de ${row.player.name}`}
+                          value={editDraft.scores[row.playerId]?.[singleCategory.id]}
+                          onCommit={v => setDraftScore(row.playerId, singleCategory.id, v)}
                           placeholder="Puntuación total"
                           className="input-field text-center text-sm py-2" />
                       )}
@@ -577,20 +594,6 @@ export default function History() {
   );
 }
 
-/** Categorías de un juego + expansiones activas de la partida (dedup por id). */
-function allCatsFor(
-  game: Game,
-  match: { activeExpansionIds: string[] },
-  games: Game[],
-): ScoreCategory[] {
-  return mergeCategoriesById(
-    game.scoringTemplate.categories,
-    ...match.activeExpansionIds.map(
-      eid => games.find(g => g.id === eid)?.scoringTemplate.categories ?? [],
-    ),
-  );
-}
-
 function DuelSupremacySummary({
   match,
   allPlayers,
@@ -630,6 +633,7 @@ function DuelSupremacySummary({
 
 function DuelPadReadonly({
   game,
+  categories,
   playerRows,
   allPlayers,
   winnerId,
@@ -637,26 +641,20 @@ function DuelPadReadonly({
   onScoreChange,
 }: {
   game: Game;
+  categories: ScoreCategory[];
   playerRows: Array<{ playerId: string; scores: Record<string, number>; total: number }>;
   allPlayers: Player[];
   winnerId?: string;
   editingScores?: Record<string, Record<string, number>> | null;
-  onScoreChange?: (playerId: string, catId: string, value: number) => void;
+  onScoreChange?: (playerId: string, catId: string, value: number | undefined) => void;
 }) {
-  const orderedCats = orderedDuelCategories(game);
-
-  const liveTotal = (pid: string): number => {
-    if (editingScores) {
-      // Mismo criterio que el scorepad en juego y que el total guardado.
-      return computeDuelTotal(orderedCats, editingScores[pid] || {});
-    }
-    return playerRows.find(r => r.playerId === pid)?.total || 0;
-  };
+  const totalOf = (pid: string): number => playerRows.find(r => r.playerId === pid)?.total || 0;
 
   const matchPlayers = playerRows
     .map(r => ({ ...r, player: allPlayers.find(p => p.id === r.playerId)! }))
-    .filter(r => r.player)
-    .sort((a, b) => liveTotal(b.playerId) - liveTotal(a.playerId));
+    .filter(r => r.player);
+  // Al editar el orden es fijo: si no, las columnas saltan al teclear.
+  if (!editingScores) matchPlayers.sort((a, b) => b.total - a.total);
 
   const headerStyle = getDuelPadRowStyle('wonder_header');
 
@@ -691,7 +689,7 @@ function DuelPadReadonly({
           </div>
         ))}
       </div>
-      {orderedCats.map(cat => {
+      {categories.map(cat => {
         const meta = cat.metadata;
         if (!meta || !isDuelPadCategoryKind(meta)) {
           return (
@@ -706,9 +704,11 @@ function DuelPadReadonly({
               {matchPlayers.map(r => (
                 <div key={r.player.id} className="border-l border-black/10 flex items-center justify-center py-2 px-1">
                   {editingScores && onScoreChange ? (
-                    <input type="number" inputMode="numeric"
-                      value={editingScores[r.player.id]?.[cat.id] ?? 0}
-                      onChange={e => onScoreChange(r.player.id, cat.id, parseInt(e.target.value) || 0)}
+                    <ScoreInput
+                      allowNegative={false}
+                      aria-label={`${cat.name} de ${r.player.name}`}
+                      value={editingScores[r.player.id]?.[cat.id]}
+                      onCommit={v => onScoreChange(r.player.id, cat.id, v)}
                       className="w-full input-field text-center px-1 py-1 text-xs" />
                   ) : (
                     <span className="text-sm font-bold text-foreground tabular-nums">{r.scores[cat.id] || 0}</span>
@@ -740,7 +740,7 @@ function DuelPadReadonly({
                 {style.icon}
               </span>
               <span className="text-[10px] font-bold uppercase tracking-wider truncate">
-                {DUEL_PAD_ROW_LABELS[meta] || cat.name}
+                {cat.name || DUEL_PAD_ROW_LABELS[meta]}
               </span>
             </div>
             {matchPlayers.map(r => {
@@ -751,13 +751,10 @@ function DuelPadReadonly({
                     className="border-l border-white/20 flex items-center justify-center py-2 px-1 tabular-nums font-black text-base"
                     style={{ backgroundColor: style.bg, color: '#FFFFFF' }}
                   >
-                    {liveTotal(r.playerId)}
+                    {totalOf(r.playerId)}
                   </div>
                 );
               }
-              const val = editingScores
-                ? (editingScores[r.player.id]?.[cat.id] ?? 0)
-                : (r.scores[cat.id] || 0);
               return (
                 <div
                   key={r.player.id}
@@ -765,9 +762,11 @@ function DuelPadReadonly({
                   style={{ backgroundColor: style.bg }}
                 >
                   {editingScores && onScoreChange ? (
-                    <input type="number" inputMode="numeric"
-                      value={val}
-                      onChange={e => onScoreChange(r.player.id, cat.id, parseInt(e.target.value) || 0)}
+                    <ScoreInput
+                      allowNegative={false}
+                      aria-label={`${cat.name || DUEL_PAD_ROW_LABELS[meta]} de ${r.player.name}`}
+                      value={editingScores[r.player.id]?.[cat.id]}
+                      onCommit={v => onScoreChange(r.player.id, cat.id, v)}
                       className={cn(
                         'w-full text-center px-1 py-1 text-xs tabular-nums rounded bg-transparent border border-black/15',
                         isDark && 'text-white border-white/30'
@@ -779,7 +778,7 @@ function DuelPadReadonly({
                       className={cn('text-sm font-bold tabular-nums', isDark ? 'text-white' : 'text-foreground')}
                       style={{ color: isDark ? '#FFFFFF' : '#0F172A' }}
                     >
-                      {val}
+                      {r.scores[cat.id] || 0}
                     </span>
                   )}
                 </div>

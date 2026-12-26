@@ -58,7 +58,7 @@ export function RoundForm({ session }: { session: RemigioSession }) {
     }));
     setError('');
     setSubmitting(true);
-    addRound(session.id, roundPoints);
+    addRound(session.id, roundPoints, missing[0]?.id);
     setPoints({});
     setSubmitting(false);
   };

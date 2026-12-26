@@ -18,7 +18,7 @@ export function RoundHistory({ session }: { session: RemigioSession }) {
   if (session.rounds.length === 0) return null;
 
   const latestRound = lastRound(session);
-  const canEdit = (roundId: string) => latestRound?.id === roundId && session.status !== 'finished';
+  const canEdit = (roundId: string) => latestRound?.id === roundId;
 
   const startEditing = (round: RemigioSession['rounds'][number]) => {
     setEditingRoundId(round.id);
@@ -42,8 +42,9 @@ export function RoundHistory({ session }: { session: RemigioSession }) {
     // o negativos sin pasar por parseInt silencioso.
     const points = round.scores.map((score) => ({
       playerId: score.game_player_id,
-      points: parseInt(editValues[score.game_player_id] ?? '', 10) || 0,
+      points: Number(editValues[score.game_player_id]),
     }));
+    if (points.some((p) => !Number.isInteger(p.points) || p.points < 0)) return;
     updateLastRound(session.id, points);
     setEditingRoundId(null);
     setEditValues({});
@@ -61,32 +62,31 @@ export function RoundHistory({ session }: { session: RemigioSession }) {
           const winner = session.players.find((p) => p.id === round.winner_id);
           return (
             <div key={round.id} className="border rounded-lg overflow-hidden">
-              <button
-                onClick={() => setExpanded(isOpen ? null : round.id)}
-                className="w-full flex items-center justify-between p-3 hover:bg-muted/50 transition-colors text-left"
-              >
-                <div className="flex items-center gap-3">
-                  <span className="font-medium">Ronda {round.round_number}</span>
-                  {winner && <span className="text-sm text-green-600">Ganó: {winner.guest_name}</span>}
-                </div>
-                <div className="flex items-center gap-2">
-                  {canEdit(round.id) && !isEditing && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        startEditing(round);
-                      }}
-                      className="inline-flex items-center justify-center text-xs font-medium text-primary hover:underline px-2 py-1 rounded"
-                      aria-label={`Editar ronda ${round.round_number}`}
-                    >
-                      <Pencil className="h-3 w-3 mr-1" />
-                      Editar
-                    </button>
-                  )}
-                  {isOpen ? <ChevronUp className="h-4 w-4 text-muted-foreground" /> : <ChevronDown className="h-4 w-4 text-muted-foreground" />}
-                </div>
-              </button>
+              {/* Dos botones hermanos: un <button> dentro de otro es HTML
+                  inválido y deja la edición inaccesible con teclado. */}
+              <div className="flex items-center hover:bg-muted/50 transition-colors">
+                <button
+                  type="button"
+                  aria-expanded={isOpen}
+                  onClick={() => setExpanded(isOpen ? null : round.id)}
+                  className="flex-1 min-w-0 flex items-center gap-3 p-3 text-left"
+                >
+                  <span className="font-medium shrink-0">Ronda {round.round_number}</span>
+                  {winner && <span className="text-sm text-green-600 truncate">Ganó: {winner.guest_name}</span>}
+                  {isOpen ? <ChevronUp className="h-4 w-4 ml-auto shrink-0 text-muted-foreground" /> : <ChevronDown className="h-4 w-4 ml-auto shrink-0 text-muted-foreground" />}
+                </button>
+                {canEdit(round.id) && !isEditing && (
+                  <button
+                    type="button"
+                    onClick={() => startEditing(round)}
+                    className="inline-flex items-center justify-center text-xs font-medium text-primary hover:underline px-3 py-3"
+                    aria-label={`Editar ronda ${round.round_number}`}
+                  >
+                    <Pencil className="h-3 w-3 mr-1" />
+                    Editar
+                  </button>
+                )}
+              </div>
               {isOpen && (
                 <div className="px-3 pb-3">
                   {isEditing ? (

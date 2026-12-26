@@ -2,8 +2,10 @@ import { useState, useMemo, useEffect } from 'react';
 import { Search, X, Dices, Check, Crown, Package, Target, Rocket, Award, ArrowLeft } from 'lucide-react';
 import { useStore } from '../store/useStore';
 import { Game, Player, PlayerScore, ScoreCategory } from '../types';
+import { computeTotal, leaders, matchCategories, withScore, type Scores } from '../utils/scoring';
 import { cn } from '../utils/cn';
-import { GameCover } from './GameCover';
+import { GameImage } from './GameImage';
+import { ScoreInput } from './ScoreInput';
 import {
   DUEL_PAD_ROW_LABELS,
   SUPREMACY_OPTIONS,
@@ -11,22 +13,9 @@ import {
   getDuelPadRowStyle,
   isDuelPadCategoryKind,
   isDuelPadGame as detectDuelPadGame,
-  mergeCategoriesById,
-  orderedDuelCategories,
 } from '../utils/duelPad';
 
 type PlayStep = 'selectGame' | 'selectPlayers' | 'configure' | 'scoring';
-
-const GAME_EMOJIS: Record<string, string> = {
-  'Estrategia': '♟️', 'Cartas': '🃏', 'Filler': '⚡', 'Cooperativo': '🤝',
-  'Dados': '🎲', 'Puzzle': '🧩', 'Construcción': '🏗️', 'Negociación': '🤝',
-  'Destreza': '🎯', 'Familiar': '👨‍👩‍👧‍👦', 'Abstracto': '🔷', 'Duel': '⚔️',
-};
-
-function typeGradient(type: string) {
-  const key = type.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
-  return `type-gradient-${key}`;
-}
 
 function StepHeader({ title, subtitle, onBack }: { title: string; subtitle?: string; onBack?: () => void }) {
   return (
@@ -47,20 +36,17 @@ function StepHeader({ title, subtitle, onBack }: { title: string; subtitle?: str
 /** Scorepad estilo 7 Wonders Duel. */
 function DuelPadScorepad({
   game,
+  categories,
   selectedPlayers,
   playerScores,
   onScoreChange,
 }: {
   game: Game;
+  categories: ScoreCategory[];
   selectedPlayers: Player[];
-  playerScores: Record<string, Record<string, number>>;
-  onScoreChange: (playerId: string, catId: string, value: number) => void;
+  playerScores: Record<string, Scores>;
+  onScoreChange: (playerId: string, catId: string, value: number | undefined) => void;
 }) {
-  const orderedCats: ScoreCategory[] = useMemo(
-    () => orderedDuelCategories(game),
-    [game]
-  );
-
   const headerStyle = getDuelPadRowStyle('wonder_header');
 
   // Con 4+ jugadores en pantallas estrechas la tabla se aplasta: se fuerza un
@@ -97,7 +83,7 @@ function DuelPadScorepad({
         ))}
       </div>
 
-      {orderedCats.map(cat => {
+      {categories.map(cat => {
         const meta = cat.metadata;
         if (!meta || !isDuelPadCategoryKind(meta)) {
           return (
@@ -111,11 +97,11 @@ function DuelPadScorepad({
               </div>
               {selectedPlayers.map(p => (
                 <div key={p.id} className="border-l border-black/10 flex items-center justify-center py-2 px-1">
-                  <input
-                    type="number"
-                    inputMode="numeric"
-                    value={playerScores[p.id]?.[cat.id] ?? ''}
-                    onChange={e => onScoreChange(p.id, cat.id, parseInt(e.target.value) || 0)}
+                  <ScoreInput
+                    allowNegative={false}
+                    aria-label={`${cat.name} de ${p.name}`}
+                    value={playerScores[p.id]?.[cat.id]}
+                    onCommit={v => onScoreChange(p.id, cat.id, v)}
                     className="input-field text-center text-sm py-1.5 w-full"
                   />
                 </div>
@@ -145,14 +131,14 @@ function DuelPadScorepad({
                 {style.icon}
               </span>
               <span className="text-[10px] font-bold uppercase tracking-wider truncate">
-                {DUEL_PAD_ROW_LABELS[meta] || cat.name}
+                {cat.name || DUEL_PAD_ROW_LABELS[meta]}
               </span>
             </div>
             {selectedPlayers.map(p => {
               if (isTotal) {
                 // Total canónico compartido con el total guardado y el
                 // preview de edición (computeDuelTotal).
-                const total = computeDuelTotal(orderedCats, playerScores[p.id] || {});
+                const total = computeDuelTotal(categories, playerScores[p.id] || {});
                 return (
                   <div
                     key={p.id}
@@ -169,11 +155,11 @@ function DuelPadScorepad({
                   key={p.id}
                   className="border-l border-black/10 flex items-center justify-center py-1.5 px-1"
                 >
-                  <input
-                    type="number"
-                    inputMode="numeric"
-                    value={val ?? ''}
-                    onChange={e => onScoreChange(p.id, cat.id, parseInt(e.target.value) || 0)}
+                  <ScoreInput
+                    allowNegative={false}
+                    aria-label={`${cat.name || DUEL_PAD_ROW_LABELS[meta]} de ${p.name}`}
+                    value={val}
+                    onCommit={v => onScoreChange(p.id, cat.id, v)}
                     className={cn(
                       'text-center text-sm py-1.5 w-full bg-transparent border border-black/15 rounded-lg tabular-nums',
                       'focus:outline-none focus:ring-1 focus:ring-black/30 focus:bg-white/40',
@@ -312,7 +298,7 @@ export default function PlaySession() {
   const [selectedPlayerIds, setSelectedPlayerIds] = useState<string[]>([]);
   const [activeExpansionIds, setActiveExpansionIds] = useState<string[]>([]);
   const [firstPlayerId, setFirstPlayerId] = useState('');
-  const [playerScores, setPlayerScores] = useState<Record<string, Record<string, number>>>({});
+  const [playerScores, setPlayerScores] = useState<Record<string, Scores>>({});
   const [specialVictories, setSpecialVictories] = useState<Record<string, string>>({});
   const [duelSup, setDuelSup] = useState<{ type: string; winnerId: string } | null>(null);
   const [winnerId, setWinnerId] = useState('');
@@ -322,7 +308,7 @@ export default function PlaySession() {
 
   const selectedGame = games.find(g => g.id === selectedGameId);
   const expansions = games.filter(g => g.baseGameId === selectedGameId);
-  const baseGames = games.filter(g => !g.isExpansion);
+  const baseGames = games.filter(g => !g.isExpansion || !games.some(b => b.id === g.baseGameId));
 
   const filteredBaseGames = baseGames.filter(g => {
     const matchSearch = g.name.toLowerCase().includes(gameSearch.toLowerCase());
@@ -339,15 +325,12 @@ export default function PlaySession() {
     }
   });
 
-  const allCategories = useMemo(() => {
-    if (!selectedGame) return [];
-    // Dedupe por id: evita dobles conteos y React duplicate keys cuando base
-    // y expansión comparten categorías (p. ej. plantilla simple 'total').
-    return mergeCategoriesById(
-      selectedGame.scoringTemplate.categories,
-      ...activeExpansionIds.map(eid => games.find(g => g.id === eid)?.scoringTemplate.categories ?? []),
-    );
-  }, [selectedGame, activeExpansionIds, games]);
+  const allCategories = useMemo(
+    () => selectedGame
+      ? matchCategories(selectedGame, activeExpansionIds.map(eid => games.find(g => g.id === eid)))
+      : [],
+    [selectedGame, activeExpansionIds, games],
+  );
 
   const allSpecialVictoryTypes = useMemo(() => {
     if (!selectedGame) return [];
@@ -356,17 +339,45 @@ export default function PlaySession() {
       const exp = games.find(g => g.id === eid);
       if (exp?.specialVictoryTypes) types = [...types, ...exp.specialVictoryTypes];
     });
-    return types;
+    return Array.from(new Set(types));
   }, [selectedGame, activeExpansionIds, games]);
 
   const hasSpecialVictory = selectedGame?.allowSpecialVictory || activeExpansionIds.some(eid => games.find(g => g.id === eid)?.allowSpecialVictory);
 
+  // Puntuaciones, expansiones y ganador pertenecen a un juego concreto: al
+  // elegir otro no pueden arrastrarse.
+  const chooseGame = (id: string) => {
+    if (id !== selectedGameId) {
+      setSelectedGameId(id);
+      setActiveExpansionIds([]);
+      setPlayerScores({});
+      setSpecialVictories({});
+      setDuelSup(null);
+      setWinnerId('');
+    }
+    setStep('selectPlayers');
+  };
+
   const togglePlayer = (id: string) => {
-    setSelectedPlayerIds(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]);
+    if (selectedPlayerIds.includes(id)) {
+      setSelectedPlayerIds(prev => prev.filter(x => x !== id));
+      setFirstPlayerId(prev => (prev === id ? '' : prev));
+      setWinnerId(prev => (prev === id ? '' : prev));
+      setDuelSup(prev => (prev?.winnerId === id ? null : prev));
+      setSpecialVictories(prev => { const n = { ...prev }; delete n[id]; return n; });
+      setPlayerScores(prev => { const n = { ...prev }; delete n[id]; return n; });
+    } else {
+      setSelectedPlayerIds(prev => [...prev, id]);
+    }
   };
 
   const toggleExpansion = (id: string) => {
     setActiveExpansionIds(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]);
+    // La victoria especial marcada podía venir de la expansión que se quita.
+    if (hasAnySpecialVictory) {
+      setSpecialVictories({});
+      setWinnerId('');
+    }
   };
 
   const randomFirstPlayer = () => {
@@ -375,11 +386,8 @@ export default function PlaySession() {
     setFirstPlayerId(selectedPlayerIds[idx]);
   };
 
-  const updateScore = (playerId: string, catId: string, value: number) => {
-    setPlayerScores(prev => ({
-      ...prev,
-      [playerId]: { ...(prev[playerId] || {}), [catId]: value }
-    }));
+  const updateScore = (playerId: string, catId: string, value: number | undefined) => {
+    setPlayerScores(prev => ({ ...prev, [playerId]: withScore(prev[playerId], catId, value) }));
   };
 
   const setSpecialVictory = (playerId: string, victoryType: string) => {
@@ -401,34 +409,22 @@ export default function PlaySession() {
     [selectedGame]
   );
 
-  const getPlayerTotal = (playerId: string): number => {
-    const scores = playerScores[playerId] || {};
-    if (isDuelPadGame) {
-      // Mismo criterio que la fila Total del scorepad y que el preview
-      // de edición en Historial.
-      return computeDuelTotal(allCategories, scores);
-    }
-    return allCategories.reduce((sum, cat) => {
-      if (cat.metadata === 'wonder_total') return sum;
-      return sum + (scores[cat.id] || 0);
-    }, 0);
-  };
+  const getPlayerTotal = (playerId: string): number =>
+    selectedGame ? computeTotal(selectedGame, allCategories, playerScores[playerId] || {}) : 0;
 
   const hasAnySpecialVictory = Object.keys(specialVictories).length > 0;
   const supMissingWinner = !!duelSup && !duelSup.winnerId;
+
+  const tiedIds = selectedPlayerIds.length > 0
+    ? leaders(selectedPlayerIds.map(pid => ({ playerId: pid, total: getPlayerTotal(pid) })))
+    : [];
 
   const determineWinner = (): string => {
     if (duelSup?.winnerId) return duelSup.winnerId;
     if (hasAnySpecialVictory) {
       return Object.keys(specialVictories)[0];
     }
-    let maxScore = -Infinity;
-    let winner = '';
-    selectedPlayerIds.forEach(pid => {
-      const total = getPlayerTotal(pid);
-      if (total > maxScore) { maxScore = total; winner = pid; }
-    });
-    return winner;
+    return tiedIds[0] ?? '';
   };
 
   const handleFinish = () => {
@@ -449,7 +445,7 @@ export default function PlaySession() {
       playerIds: selectedPlayerIds,
       activeExpansionIds,
       playerScores: finalScores,
-      winnerId: finalWinnerId,
+      winnerId: finalWinnerId || undefined,
       firstPlayerId: firstPlayerId || undefined,
     });
 
@@ -501,15 +497,10 @@ export default function PlaySession() {
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
           {sortedBaseGames.map(game => {
             return (
-              <button key={game.id} onClick={() => { setSelectedGameId(game.id); setStep('selectPlayers'); }}
+              <button key={game.id} onClick={() => chooseGame(game.id)}
                 className="text-left animate-slide-up group">
-                <div className={`aspect-square rounded-2xl overflow-hidden bg-gradient-to-br from-zinc-100 to-zinc-200 ${typeGradient(game.types[0])}`}>
-                  {game.imageUrl ? (
-                    <img src={game.imageUrl} alt="" className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                      onError={e => { (e.currentTarget as HTMLImageElement).style.display = 'none'; }} />
-                  ) : (
-                    <GameCover game={game} className="group-hover:scale-105 transition-transform duration-500 rounded-2xl" />
-                  )}
+                <div className="aspect-square rounded-2xl overflow-hidden bg-gradient-to-br from-zinc-100 to-zinc-200">
+                  <GameImage game={game} className="group-hover:scale-105 transition-transform duration-500 rounded-2xl" />
                 </div>
                 <div className="pt-2 px-1">
                   <h3 className="text-foreground text-sm font-bold leading-tight truncate">{game.name}</h3>
@@ -542,11 +533,7 @@ export default function PlaySession() {
         {/* Cabecera estilo "now playing" del juego */}
         <div className="glass-card p-3 flex items-center gap-3">
           <div className="w-14 h-14 rounded-xl overflow-hidden shrink-0 bg-gradient-to-br from-zinc-100 to-zinc-200">
-            {selectedGame?.imageUrl ? (
-              <img src={selectedGame.imageUrl} alt="" className="w-full h-full object-cover" />
-            ) : (
-              <div className="w-full h-full flex items-center justify-center text-2xl">{GAME_EMOJIS[selectedGame?.types[0] || ''] || '🎲'}</div>
-            )}
+            <GameImage game={selectedGame} compact />
           </div>
           <div className="flex-1 min-w-0">
             <p className="text-[11px] uppercase tracking-widest text-muted-foreground font-semibold">Jugando a</p>
@@ -582,7 +569,7 @@ export default function PlaySession() {
         {selectedPlayerIds.length >= 1 && (
           <button onClick={() => setStep('configure')}
             className="w-full btn btn-primary py-3.5 text-base">
-            Continuar con {selectedPlayerIds.length} jugadores
+            Continuar con {selectedPlayerIds.length} {selectedPlayerIds.length === 1 ? 'jugador' : 'jugadores'}
           </button>
         )}
       </div>
@@ -658,24 +645,19 @@ export default function PlaySession() {
   // Step: Scoring
   if (step === 'scoring') {
     const selectedPlayers = players.filter(p => selectedPlayerIds.includes(p.id));
-    const isSimple = selectedGame?.scoringTemplate.type === 'simple' && activeExpansionIds.length === 0;
+    const singleCategory = allCategories.length === 1 ? allCategories[0] : undefined;
     const useDuelPad = isDuelPadGame;
-
-    // Aviso de empate: determineWinner() resolvería por orden del array.
-    const totals = selectedPlayerIds.map(pid => ({ pid, total: getPlayerTotal(pid) }));
-    const maxTotal = totals.reduce((m, t) => Math.max(m, t.total), -Infinity);
-    const tiedCount = totals.filter(t => t.total === maxTotal && selectedPlayerIds.length > 1).length;
+    // Aviso de empate: sin elección manual gana el primero de la lista.
+    const isTie = tiedIds.length > 1;
 
     return (
       <div className="space-y-4">
         <StepHeader title="Puntuación" subtitle="Introduce los resultados" onBack={() => setStep('configure')} />
 
         <div className="glass-card p-3 flex items-center gap-3">
-          {selectedGame?.imageUrl ? (
-            <div className="w-12 h-12 rounded-xl overflow-hidden shrink-0">
-              <img src={selectedGame.imageUrl} alt="" className="w-full h-full object-cover" />
-            </div>
-          ) : null}
+          <div className="w-12 h-12 rounded-xl overflow-hidden shrink-0 bg-gradient-to-br from-zinc-100 to-zinc-200">
+            <GameImage game={selectedGame} compact />
+          </div>
           <div className="flex-1 min-w-0">
             <p className="text-[11px] uppercase tracking-widest text-muted-foreground font-semibold">Partida en curso</p>
             <span className="text-sm font-bold text-foreground truncate">{selectedGame?.name}</span>
@@ -710,6 +692,7 @@ export default function PlaySession() {
         {useDuelPad && selectedGame && (
           <DuelPadScorepad
             game={selectedGame}
+            categories={allCategories}
             selectedPlayers={selectedPlayers}
             playerScores={playerScores}
             onScoreChange={updateScore}
@@ -729,9 +712,10 @@ export default function PlaySession() {
                   <span className="ml-auto text-xl font-black text-foreground tabular-nums">{getPlayerTotal(player.id)}</span>
                 </div>
 
-                {isSimple ? (
-                  <input type="number" inputMode="numeric" value={playerScores[player.id]?.['total'] ?? ''}
-                    onChange={e => updateScore(player.id, 'total', parseInt(e.target.value) || 0)}
+                {singleCategory ? (
+                  <ScoreInput value={playerScores[player.id]?.[singleCategory.id]}
+                    onCommit={v => updateScore(player.id, singleCategory.id, v)}
+                    aria-label={`Puntuación de ${player.name}`}
                     placeholder="Puntuación total"
                     className="input-field text-center text-lg font-bold py-3" />
                 ) : (
@@ -739,8 +723,9 @@ export default function PlaySession() {
                     {allCategories.map((cat: ScoreCategory) => (
                       <div key={cat.id}>
                         <label className="text-[10px] font-semibold text-muted-foreground mb-0.5 block truncate">{cat.name}</label>
-                        <input type="number" inputMode="numeric" value={playerScores[player.id]?.[cat.id] ?? ''}
-                          onChange={e => updateScore(player.id, cat.id, parseInt(e.target.value) || 0)}
+                        <ScoreInput value={playerScores[player.id]?.[cat.id]}
+                          onCommit={v => updateScore(player.id, cat.id, v)}
+                          aria-label={`${cat.name} de ${player.name}`}
                           className="input-field text-center text-sm py-2" />
                       </div>
                     ))}
@@ -760,12 +745,12 @@ export default function PlaySession() {
           />
         )}
 
-        {!useDuelPad && !hasAnySpecialVictory && (
+        {(useDuelPad ? !duelSup : !hasAnySpecialVictory) && (
           <div className="glass-card p-4">
             <h3 className="text-xs font-bold uppercase tracking-wider text-muted-foreground mb-3">Ganador</h3>
-            {tiedCount > 1 && !winnerId && (
+            {isTie && !winnerId && (
               <p className="text-xs text-amber-600 font-semibold mb-2">
-                Empate a {maxTotal} puntos: elige el ganador manualmente (si no, se toma el primero).
+                Empate a {getPlayerTotal(tiedIds[0])} puntos: elige el ganador manualmente (si no, se toma el primero).
               </p>
             )}
             <div className="flex gap-2 flex-wrap">

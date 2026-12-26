@@ -1,11 +1,6 @@
 import { cn } from '../utils/cn';
 import { Game } from '../types';
-
-const GAME_EMOJIS: Record<string, string> = {
-  'Estrategia': '♟️', 'Cartas': '🃏', 'Filler': '⚡', 'Cooperativo': '🤝',
-  'Dados': '🎲', 'Puzzle': '🧩', 'Construcción': '🏗️', 'Negociación': '🤝',
-  'Destreza': '🎯', 'Familiar': '👨‍👩‍👧‍👦', 'Abstracto': '🔷', 'Duel': '⚔️',
-};
+import { gameEmoji } from '../utils/gameVisuals';
 
 function hashStr(s: string): number {
   let h = 0;
@@ -30,7 +25,7 @@ export function GameCover({
   className?: string;
 }) {
   const type = game.types[0] || '';
-  const emoji = GAME_EMOJIS[type] || '🎲';
+  const emoji = gameEmoji(game);
 
   if (compact) {
     return (

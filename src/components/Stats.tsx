@@ -3,14 +3,9 @@ import { useStore } from '../store/useStore';
 import { useRemigioStore } from '../store/useRemigioStore';
 import { getBalance } from '../remigio/engine';
 import { GameType } from '../types';
+import { GAME_EMOJIS } from '../utils/gameVisuals';
 
 const ALL_TYPES: GameType[] = ['Estrategia', 'Cartas', 'Filler', 'Cooperativo', 'Dados', 'Puzzle', 'Construcción', 'Negociación', 'Destreza', 'Familiar', 'Abstracto', 'Duel'];
-
-const GAME_EMOJIS: Record<string, string> = {
-  'Estrategia': '♟️', 'Cartas': '🃏', 'Filler': '⚡', 'Cooperativo': '🤝',
-  'Dados': '🎲', 'Puzzle': '🧩', 'Construcción': '🏗️', 'Negociación': '🤝',
-  'Destreza': '🎯', 'Familiar': '👨‍👩‍👧‍👦', 'Abstracto': '🔷', 'Duel': '⚔️',
-};
 
 type StatsView = 'global' | 'game' | 'type' | 'remigio' | 'achievements';
 

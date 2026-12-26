@@ -56,7 +56,7 @@ export function RemigioSession({ sessionId }: { sessionId: string }) {
                 'text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full',
                 isFinished ? 'bg-secondary text-muted-foreground' : isInProgress ? 'bg-green-100 text-green-700' : 'bg-amber-100 text-amber-700'
               )}>
-                {statusLabel(session.status)}
+                {statusLabel(sessionPhase(session))}
               </span>
               <span className="text-xs text-muted-foreground">
                 {session.players.length} jugadores · Objetivo {session.target_score}

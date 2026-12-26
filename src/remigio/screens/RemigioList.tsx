@@ -26,7 +26,7 @@ function SessionCard({ session, onOpen, onDelete }: { session: RemigioSession; o
           'text-[10px] font-bold uppercase tracking-wider px-2 py-1 rounded-full shrink-0',
           finished ? 'bg-secondary text-muted-foreground' : paused ? 'bg-amber-100 text-amber-700' : 'bg-green-100 text-green-700'
         )}>
-          {statusLabel(session.status)}
+          {statusLabel(sessionPhase(session))}
         </span>
       </div>
       <div className="flex items-center justify-end gap-2 px-4 pb-4">

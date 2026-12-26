@@ -37,6 +37,10 @@ export function RemigioNew() {
       setError(`Añade al menos ${REMIGIO_MIN_PLAYERS} jugadores`);
       return;
     }
+    if (new Set(cleanNames.map((n) => n.toLowerCase())).size !== cleanNames.length) {
+      setError('Hay nombres repetidos: distingue a cada jugador.');
+      return;
+    }
     if (cleanNames.length > maxPlayers) {
       setError(`Tienes ${cleanNames.length} jugadores pero el máximo es ${maxPlayers}`);
       return;

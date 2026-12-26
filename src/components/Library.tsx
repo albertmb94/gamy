@@ -5,8 +5,10 @@ import { useRemigioStore } from '../store/useRemigioStore';
 import { Game, GameType, ScoringTemplate, ScoreCategory } from '../types';
 import { v4 as uuid } from 'uuid';
 import { cn } from '../utils/cn';
-import { GameCover } from './GameCover';
-import { buildDuelPadCategories } from '../utils/duelPad';
+import { GAME_EMOJIS } from '../utils/gameVisuals';
+import { GameImage } from './GameImage';
+import { ConfirmDialog } from './ui/ConfirmDialog';
+import { buildDuelPadCategories, isDuelPadGame } from '../utils/duelPad';
 import { useModalLock } from '../utils/useModalLock';
 import { ModalOverlay } from './ui/ModalOverlay';
 
@@ -21,17 +23,6 @@ const DURATION_RANGES = [
   { label: '61-90\'', min: 61, max: 90 },
   { label: '90+\'', min: 91, max: 9999 },
 ];
-
-const GAME_EMOJIS: Record<string, string> = {
-  'Estrategia': '♟️', 'Cartas': '🃏', 'Filler': '⚡', 'Cooperativo': '🤝',
-  'Dados': '🎲', 'Puzzle': '🧩', 'Construcción': '🏗️', 'Negociación': '🤝',
-  'Destreza': '🎯', 'Familiar': '👨‍👩‍👧‍👦', 'Abstracto': '🔷', 'Duel': '⚔️',
-};
-
-function typeGradient(type: string) {
-  const key = type.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
-  return `type-gradient-${key}`;
-}
 
 function StarRating({ value, onChange, size = 'sm' }: { value: number; onChange?: (v: number) => void; size?: 'sm' | 'xs' }) {
   const stars = [1, 2, 3, 4, 5];
@@ -83,7 +74,7 @@ function GameForm({ gameToEdit, onClose }: { gameToEdit?: Game; onClose: () => v
   const [isExpansion, setIsExpansion] = useState(gameToEdit?.isExpansion || false);
   const [baseGameId, setBaseGameId] = useState(gameToEdit?.baseGameId || '');
   const [scoringType, setScoringType] = useState<'simple' | 'complex'>(gameToEdit?.scoringTemplate.type || 'simple');
-  const [categories, setCategories] = useState<ScoreCategory[]>(
+  const [draftCategories, setCategories] = useState<ScoreCategory[]>(
     gameToEdit?.scoringTemplate.type === 'complex' ? gameToEdit.scoringTemplate.categories : []
   );
   const [allowSpecialVictory, setAllowSpecialVictory] = useState(gameToEdit?.allowSpecialVictory || false);
@@ -132,9 +123,21 @@ function GameForm({ gameToEdit, onClose }: { gameToEdit?: Game; onClose: () => v
 
   const handleSave = () => {
     if (!name.trim()) { setFormError('El nombre es obligatorio'); return; }
+    if (isExpansion && !baseGameId) { setFormError('Elige el juego base de la expansión'); return; }
+    // Una categoría escrita sin pulsar "+" también cuenta.
+    const pending = newCatName.trim();
+    const categories = [
+      ...draftCategories.filter(c => c.name.trim()),
+      ...(pending ? [{ id: uuid(), name: pending, metadata: 'general' as const }] : []),
+    ];
+    if (scoringType === 'complex' && categories.length === 0) {
+      setFormError('Añade al menos una categoría de puntuación');
+      return;
+    }
     setFormError('');
+    // Solo el Duel usa su bloc: el 7 Wonders normal (3-7 jugadores) no.
     const isDuelPad =
-      name.toLowerCase().includes('7 wonders') ||
+      isDuelPadGame({ name, scoringTemplate: { type: 'complex', categories: [] } }) ||
       categories.some(c => c.metadata?.startsWith('wonder_'));
     const template: ScoringTemplate = scoringType === 'simple'
       ? { type: 'simple', categories: [{ id: 'total', name: 'Total' }] }
@@ -160,8 +163,9 @@ function GameForm({ gameToEdit, onClose }: { gameToEdit?: Game; onClose: () => v
         setFormError('Ya existe otro juego con ese nombre.');
         return;
       }
-    } else {
-      addGame(payload);
+    } else if (!addGame(payload)) {
+      setFormError('Ya existe un juego con ese nombre.');
+      return;
     }
     onClose();
   };
@@ -255,7 +259,7 @@ function GameForm({ gameToEdit, onClose }: { gameToEdit?: Game; onClose: () => v
           {scoringType === 'complex' && (
             <Section title="Categorías de puntuación">
               <div className="space-y-2">
-                {categories.map((cat, idx) => (
+                {draftCategories.map((cat, idx) => (
                   <div key={cat.id} className="flex gap-2 items-center">
                     <input value={cat.name} onChange={e => updateCategory(idx, { name: e.target.value })}
                       placeholder="Categoría" className="input-field flex-1 text-sm py-2" />
@@ -279,6 +283,8 @@ function GameForm({ gameToEdit, onClose }: { gameToEdit?: Game; onClose: () => v
                       <option value="wonder_derrota">7WD · Derrota</option>
                       <option value="wonder_militar">7WD · Militar</option>
                       <option value="wonder_progreso">7WD · Progreso</option>
+                      <option value="wonder_dioses">7WD · Dioses</option>
+                      <option value="wonder_senado">7WD · Senado</option>
                       <option value="wonder_supremacia_militar">7WD · Supremacía M.</option>
                       <option value="wonder_supremacia_cientifica">7WD · Supremacía C.</option>
                       <option value="wonder_supremacia_civil">7WD · Supremacía V.</option>
@@ -342,12 +348,16 @@ function GameForm({ gameToEdit, onClose }: { gameToEdit?: Game; onClose: () => v
 }
 
 // ---- Game Detail (estilo álbum) ----
-function GameDetail({ game, onClose }: { game: Game; onClose: () => void }) {
+function GameDetail({ game, onOpen, onClose }: { game: Game; onOpen: (id: string) => void; onClose: () => void }) {
   const { games, matches, players, deleteGame, setEditingGameId, setShowGameForm, toggleFavorite, setTab, setSelectedGameId } = useStore();
   useModalLock(true);
   const expansions = games.filter(g => g.baseGameId === game.id);
   const baseGame = game.isExpansion ? games.find(g => g.id === game.baseGameId) : null;
-  const gameMatches = matches.filter(m => m.gameId === game.id);
+  const gameMatches = matches.filter(m =>
+    game.isExpansion ? m.activeExpansionIds.includes(game.id) || m.gameId === game.id : m.gameId === game.id,
+  );
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const lostMatches = matches.filter(m => m.gameId === game.id || expansions.some(e => e.id === m.gameId)).length;
 
   const handleEdit = () => {
     setEditingGameId(game.id);
@@ -355,14 +365,13 @@ function GameDetail({ game, onClose }: { game: Game; onClose: () => void }) {
   };
 
   const handleDelete = () => {
-    if (confirm(`¿Eliminar "${game.name}" y todas sus partidas?`)) {
-      deleteGame(game.id);
-      onClose();
-    }
+    onClose();
+    deleteGame(game.id);
   };
 
   const handlePlay = () => {
-    setSelectedGameId(game.id);
+    // Una expansión se juega desde su juego base.
+    setSelectedGameId(baseGame?.id ?? game.id);
     setTab('play');
     onClose();
   };
@@ -389,17 +398,12 @@ function GameDetail({ game, onClose }: { game: Game; onClose: () => void }) {
 
         <div className="px-5 pb-5">
           <div className="flex items-start gap-4">
-            <div className={`w-32 h-32 rounded-2xl overflow-hidden shrink-0 ${typeGradient(game.types[0])}`}>
-              {game.imageUrl ? (
-                <img src={game.imageUrl} alt={game.name} className="w-full h-full object-cover"
-                  onError={e => { (e.currentTarget as HTMLImageElement).style.display = 'none'; }} />
-              ) : (
-                <GameCover game={game} large />
-              )}
+            <div className="w-32 h-32 rounded-2xl overflow-hidden shrink-0 bg-gradient-to-br from-zinc-100 to-zinc-200">
+              <GameImage game={game} large />
             </div>
             <div className="flex-1 min-w-0 pt-1">
               <p className="text-[11px] text-muted-foreground">
-                {game.isExpansion && baseGame ? `${baseGame.name}` : 'Ludoteca'} · {gameMatches.length} partidas · {game.duration ? `${game.duration}'` : '—'}
+                {game.isExpansion && baseGame ? `${baseGame.name}` : 'Ludoteca'} · {gameMatches.length} {gameMatches.length === 1 ? 'partida' : 'partidas'} · {game.duration ? `${game.duration}'` : '—'}
               </p>
               <h2 className="text-2xl font-extrabold tracking-tight text-foreground leading-tight mt-1">{game.name}</h2>
               {game.isExpansion && baseGame && (
@@ -419,8 +423,8 @@ function GameDetail({ game, onClose }: { game: Game; onClose: () => void }) {
             <button onClick={handlePlay} className="btn btn-primary flex-1 py-3">
               <Play className="h-4 w-4 fill-current" /> Jugar
             </button>
-            <button onClick={handleEdit} className="btn btn-secondary py-3 px-5"><Pencil className="h-4 w-4" /></button>
-            <button onClick={handleDelete} className="btn btn-danger py-3 px-4"><Trash2 className="h-4 w-4" /></button>
+            <button onClick={handleEdit} aria-label={`Editar ${game.name}`} className="btn btn-secondary py-3 px-5"><Pencil className="h-4 w-4" /></button>
+            <button onClick={() => setConfirmDelete(true)} aria-label={`Eliminar ${game.name}`} className="btn btn-danger py-3 px-4"><Trash2 className="h-4 w-4" /></button>
           </div>
 
           {/* Track-list: secciones con índice y meta */}
@@ -445,7 +449,11 @@ function GameDetail({ game, onClose }: { game: Game; onClose: () => void }) {
                 <span className="text-xs font-bold text-muted-foreground w-6 tabular-nums">02</span>
                 <div className="flex-1 min-w-0">
                   <p className="text-sm font-semibold text-foreground truncate">Expansiones</p>
-                  <p className="text-xs text-muted-foreground truncate">{expansions.map(e => e.name).join(', ')}</p>
+                  <div className="flex flex-wrap gap-1.5 mt-1.5">
+                    {expansions.map(e => (
+                      <button key={e.id} onClick={() => onOpen(e.id)} className="chip">{e.name}</button>
+                    ))}
+                  </div>
                 </div>
                 <span className="text-[11px] bg-secondary text-muted-foreground px-2 py-0.5 rounded-full">{expansions.length}</span>
               </div>
@@ -483,6 +491,19 @@ function GameDetail({ game, onClose }: { game: Game; onClose: () => void }) {
           </div>
         </div>
       </div>
+      <ConfirmDialog
+        open={confirmDelete}
+        title={`Eliminar "${game.name}"`}
+        description={[
+          expansions.length > 0 && `También sus expansiones (${expansions.map(e => e.name).join(', ')}).`,
+          lostMatches > 0 && `Se borrarán ${lostMatches} ${lostMatches === 1 ? 'partida' : 'partidas'} del historial.`,
+          'Esta acción no se puede deshacer.',
+        ].filter(Boolean).join(' ')}
+        confirmText="Eliminar"
+        destructive
+        onConfirm={handleDelete}
+        onCancel={() => setConfirmDelete(false)}
+      />
     </ModalOverlay>
   );
 }
@@ -553,10 +574,13 @@ export default function Library() {
   const [filterDurationIdx, setFilterDurationIdx] = useState(0);
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [sortBy, setSortBy] = useState<SortKey>('name-asc');
-  const [selectedGame, setSelectedGame] = useState<Game | null>(null);
+  // Se guarda el id, no el juego: así el detalle refleja favoritos y ediciones.
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const selectedGame = games.find(g => g.id === selectedId);
   const [showFilters, setShowFilters] = useState(false);
 
-  const baseGames = games.filter(g => !g.isExpansion);
+  // Las expansiones viven dentro de su juego base; sin él, aparecen sueltas.
+  const baseGames = games.filter(g => !g.isExpansion || !games.some(b => b.id === g.baseGameId));
   const filtered = baseGames.filter(g => {
     const matchSearch = g.name.toLowerCase().includes(search.toLowerCase());
     const matchType = !filterType || g.types.includes(filterType);
@@ -578,7 +602,7 @@ export default function Library() {
       <div className="flex items-center justify-between">
         <div>
           <h2 className="text-3xl font-extrabold tracking-tight text-foreground">Ludoteca</h2>
-          <p className="text-sm text-muted-foreground">{baseGames.length} juegos</p>
+          <p className="text-sm text-muted-foreground">{baseGames.length} {baseGames.length === 1 ? 'juego' : 'juegos'}</p>
         </div>
         <button onClick={() => { setEditingGameId(null); setShowGameForm(true); }}
           className="btn btn-primary px-4 py-2.5">
@@ -677,15 +701,11 @@ export default function Library() {
                   portada; sin él, el absolute "flota" según el motor. */}
               <div className="relative">
                 <button
-                  onClick={() => setSelectedGame(game)}
+                  onClick={() => setSelectedId(game.id)}
+                  aria-label={`Abrir ${game.name}`}
                   className="block w-full aspect-square rounded-2xl overflow-hidden bg-gradient-to-br from-zinc-100 to-zinc-200"
                 >
-                  {game.imageUrl ? (
-                    <img src={game.imageUrl} alt="" className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
-                      onError={e => { (e.currentTarget as HTMLImageElement).style.display = 'none'; }} />
-                  ) : (
-                    <GameCover game={game} className="group-hover:scale-105 transition-transform duration-500 rounded-2xl" />
-                  )}
+                  <GameImage game={game} className="group-hover:scale-105 transition-transform duration-500 rounded-2xl" />
                   {expansionCount > 0 && (
                     <span className="absolute top-2 right-2 text-[10px] bg-primary text-primary-foreground px-2 py-0.5 rounded-full font-bold backdrop-blur-sm">
                       +{expansionCount}
@@ -719,7 +739,7 @@ export default function Library() {
         </div>
       )}
 
-      {selectedGame && <GameDetail game={selectedGame} onClose={() => setSelectedGame(null)} />}
+      {selectedGame && <GameDetail key={selectedGame.id} game={selectedGame} onOpen={setSelectedId} onClose={() => setSelectedId(null)} />}
       {showGameForm && <GameForm gameToEdit={gameToEdit} onClose={() => setShowGameForm(false)} />}
     </div>
   );

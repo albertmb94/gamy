@@ -21,7 +21,7 @@ export function Scoreboard({ session }: { session: RemigioSession }) {
   // de balance; no se mezclan para no presentar el total como "resultado de
   // ronda".
   function lastRoundResult(playerId: string): { won: boolean; amount: number } | null {
-    if (!last) return null;
+    if (!last || pricePerRound === 0) return null; // sin apuestas no hay importe
     const inRound = last.scores.some((s) => s.game_player_id === playerId);
     if (last.winner_id === playerId) {
       const losersCount = last.scores.filter((s) => s.game_player_id !== playerId).length;

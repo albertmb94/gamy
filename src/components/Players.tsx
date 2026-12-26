@@ -24,13 +24,8 @@ export default function Players() {
   const handleAdd = () => {
     const trimmed = newName.trim();
     if (!trimmed) return;
-    const existingId = addPlayer(trimmed, selectedColor);
-    if (existingId) {
-      // addPlayer devuelve el id existente si el nombre ya estaba registrado
-      // (la deduplicación lo habría descartado). Avisamos para que no crea
-      // que creó un jugador nuevo.
-      setError(`"${trimmed}" ya existe. No se duplicó.`);
-      setNewName('');
+    if (!addPlayer(trimmed, selectedColor)) {
+      setError(`Ya existe un jugador llamado "${trimmed}".`);
       return;
     }
     setError('');
@@ -44,7 +39,7 @@ export default function Players() {
       setError('');
       setEditId(null);
     } else {
-      setError('Ya existe otro jugador con ese nombre.');
+      setError(editName.trim() ? 'Ya existe otro jugador con ese nombre.' : 'El nombre no puede quedar vacío.');
     }
   };
 
@@ -78,13 +73,15 @@ export default function Players() {
           <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground mb-2">Color</p>
           <div className="flex gap-2 flex-wrap">
             {COLORS.map(c => (
-              <button key={c} onClick={() => setSelectedColor(c)}
+              <button key={c} aria-label={`Color ${c}`} aria-pressed={selectedColor === c} onClick={() => setSelectedColor(c)}
                 className={cn('w-9 h-9 rounded-full transition-all', selectedColor === c ? 'ring-2 ring-foreground ring-offset-2 ring-offset-background scale-110' : 'opacity-60 hover:opacity-100')}
                 style={{ backgroundColor: c }} />
             ))}
           </div>
         </div>
       </div>
+
+      {error && <p role="alert" className="text-xs font-semibold text-red-600 text-center">{error}</p>}
 
       {/* Lista de jugadores — estilo track-list */}
       <div className="glass-card overflow-hidden divide-y divide-border">
@@ -131,9 +128,9 @@ export default function Players() {
                 })}
               </div>
               <div className="flex gap-0.5 shrink-0">
-                <button onClick={() => { setEditId(player.id); setEditName(player.name); }}
+                <button aria-label={`Editar ${player.name}`} onClick={() => { setError(''); setEditId(player.id); setEditName(player.name); }}
                   className="text-muted-foreground hover:text-foreground p-1.5 rounded-full hover:bg-secondary transition-colors"><Pencil className="h-3.5 w-3.5" /></button>
-                <button onClick={() => setDeleteTarget(player.id)}
+                <button aria-label={`Eliminar ${player.name}`} onClick={() => setDeleteTarget(player.id)}
                   className="text-muted-foreground hover:text-destructive p-1.5 rounded-full hover:bg-secondary transition-colors"><Trash2 className="h-3.5 w-3.5" /></button>
               </div>
             </div>
@@ -148,12 +145,15 @@ export default function Players() {
         </div>
       )}
 
-      {error && <p className="text-xs font-semibold text-red-600 text-center">{error}</p>}
-
       <ConfirmDialog
         open={deleteTarget !== null}
         title="Eliminar jugador"
-        description="Se eliminarán también sus partidas y logros. Esta acción no se puede deshacer."
+        description={(() => {
+          const n = deleteTarget ? matches.filter(m => m.playerIds.includes(deleteTarget)).length : 0;
+          return n > 0
+            ? `Se eliminarán también sus logros y las ${n} partidas en las que jugó, que desaparecerán del historial de todos. Esta acción no se puede deshacer.`
+            : 'Esta acción no se puede deshacer.';
+        })()}
         confirmText="Eliminar"
         cancelText="Cancelar"
         destructive
