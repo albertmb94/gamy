@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { BottomNav } from '../components/BottomNav';
+import { cn } from '../utils/cn';
 import { useRemigioStore } from '../store/useRemigioStore';
 import { RemigioList } from './screens/RemigioList';
 import { RemigioNew } from './screens/RemigioNew';
@@ -20,7 +21,8 @@ export function RemigioModule() {
   return (
     <div className="fixed inset-0 z-[60] flex flex-col bg-background">
       <main ref={mainRef} className="flex-1 overflow-y-auto overscroll-contain px-[1.125rem] pt-[max(1.25rem,env(safe-area-inset-top))]">
-        <div className="mx-auto h-full max-w-3xl">
+        {/* En tablet, la partida aprovecha todo el ancho: hoja y teclado juntos. */}
+        <div className={cn('mx-auto h-full', screen === 'session' ? 'max-w-6xl' : 'max-w-3xl')}>
           {screen === 'list' && <RemigioList />}
           {screen === 'new' && <RemigioNew />}
           {screen === 'settings' && <RemigioSettings />}

@@ -242,6 +242,11 @@ export function getBalance(session: RemigioSession, playerId: string): number {
   return cents(received - paid);
 }
 
+/** Saldo contando solo los pagos de ronda (sin partida ni reenganches). */
+export function getRoundBalance(session: RemigioSession, playerId: string): number {
+  return getBalance({ ...session, transactions: session.transactions.filter((t) => t.type === 'round_payment') }, playerId);
+}
+
 export function getSettlements(session: RemigioSession): RemigioSettlement[] {
   return session.players.map((player) => {
     const paid = session.transactions
@@ -310,9 +315,11 @@ export interface SheetCell {
   points: number;
   /** Acumulado tras la ronda (ya corregido si hubo reenganche). */
   total: number;
-  /** Puntos con los que se pasó del objetivo, si se reenganchó. */
-  reentryFrom?: number;
+  /** Se pasó del objetivo y volvió con `total`. */
+  reentered: boolean;
   won: boolean;
+  /** Saldo en euros de las rondas jugadas hasta aquí, sin el cierre final. */
+  balance: number;
 }
 
 export interface SheetRow {
@@ -333,8 +340,9 @@ export function sheetRow(before: RemigioSession, after: RemigioSession): SheetRo
     cells[id] = {
       points,
       total: next.current_score,
-      reentryFrom: next.reentry_count > prev.reentry_count ? prev.current_score + points : undefined,
+      reentered: next.reentry_count > prev.reentry_count,
       won: round.winner_id === id,
+      balance: getRoundBalance(after, id),
     };
   }
   return { id: round.id, number: round.round_number, cells };
@@ -354,6 +362,68 @@ export function buildSheet(session: RemigioSession): SheetRow[] {
     state = next;
   }
   return rows;
+}
+
+export interface RemigioPrices {
+  round: number;
+  game: number;
+  reentry: number;
+}
+
+export const getPrices = (s: RemigioSession): RemigioPrices => ({
+  round: s.price_per_round,
+  game: s.price_per_game,
+  reentry: s.price_per_reentry,
+});
+
+export const playsForMoney = (s: RemigioSession): boolean => Object.values(getPrices(s)).some((p) => p > 0);
+
+/** Precios de la última partida jugada con dinero; las partidas se sincronizan, así que valen en cualquier dispositivo. */
+export function lastPrices(sessions: RemigioSession[]): RemigioPrices | null {
+  const last = sessions.filter(playsForMoney).reduce<RemigioSession | null>(
+    (max, s) => (!max || s.created_at > max.created_at ? s : max), null);
+  return last && getPrices(last);
+}
+
+/**
+ * Cambia los precios de una partida, aunque haya terminado. Los pagos se
+ * apuntan siempre (a 0 € si no había precio), así que basta con ponerles el
+ * importe: puntos, rondas y ganador no se tocan.
+ */
+export function setPrices(prev: RemigioSession, prices: RemigioPrices): RemigioSession {
+  const session = clone(prev);
+  session.price_per_round = prices.round;
+  session.price_per_game = prices.game;
+  session.price_per_reentry = prices.reentry;
+  for (const t of session.transactions) {
+    if (t.type === 'round_payment') t.amount = prices.round;
+    else if (t.type === 'game_payment') t.amount = prices.game;
+    else t.amount = cents(prices.reentry * (session.players.find((p) => p.id === t.game_player_id)?.reentry_count ?? 0));
+  }
+  session.synced = false;
+  session.updated_at = new Date().toISOString();
+  return session;
+}
+
+export interface RemigioTransfer {
+  from: string;
+  to: string;
+  amount: number;
+}
+
+/** Los menos pagos posibles, a ojo: quien más debe paga a quien más cobra. */
+export function settleUp(session: RemigioSession): RemigioTransfer[] {
+  const left = session.players.map((p) => ({ id: p.id, cents: Math.round(getBalance(session, p.id) * 100) }));
+  const transfers: RemigioTransfer[] = [];
+  for (;;) {
+    const debtor = left.reduce((min, p) => (p.cents < min.cents ? p : min));
+    const creditor = left.reduce((max, p) => (p.cents > max.cents ? p : max));
+    const amount = Math.min(-debtor.cents, creditor.cents);
+    if (amount <= 0) return transfers;
+    transfers.push({ from: debtor.id, to: creditor.id, amount: amount / 100 });
+    debtor.cents += amount;
+    creditor.cents -= amount;
+  }
 }
 
 export interface RemigioAccount {

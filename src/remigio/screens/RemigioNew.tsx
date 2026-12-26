@@ -6,18 +6,23 @@ import { Input } from '../../components/ui/input';
 import { Label } from '../../components/ui/label';
 import { useRemigioStore } from '../../store/useRemigioStore';
 import { useRemigioDefaults, REMIGIO_MAX_PLAYERS, REMIGIO_MIN_PLAYERS } from '../../store/useRemigioDefaults';
+import { lastPrices } from '../engine';
 import { IntegerField, MoneyField } from '../components/NumberDraftInput';
 
 export function RemigioNew() {
-  const { create, openSession, goList, goSettings } = useRemigioStore();
+  const { sessions, create, openSession, goList, goSettings } = useRemigioStore();
   const defaults = useRemigioDefaults();
 
   const [name, setName] = useState('');
   const [maxPlayers, setMaxPlayers] = useState(8);
   const [targetScore, setTargetScore] = useState(defaults.defaultTargetScore);
-  const [pricePerRound, setPricePerRound] = useState(defaults.defaultPricePerRound);
-  const [pricePerGame, setPricePerGame] = useState(defaults.defaultPricePerGame);
-  const [pricePerReentry, setPricePerReentry] = useState(defaults.defaultPricePerReentry);
+  // Los ajustes son de cada dispositivo: si aquí no hay precios, valen los de
+  // la última partida con dinero, que sí se sincroniza.
+  const [remembered] = useState(() =>
+    defaults.defaultPricePerRound || defaults.defaultPricePerGame || defaults.defaultPricePerReentry ? null : lastPrices(sessions));
+  const [pricePerRound, setPricePerRound] = useState(remembered?.round ?? defaults.defaultPricePerRound);
+  const [pricePerGame, setPricePerGame] = useState(remembered?.game ?? defaults.defaultPricePerGame);
+  const [pricePerReentry, setPricePerReentry] = useState(remembered?.reentry ?? defaults.defaultPricePerReentry);
   const [names, setNames] = useState<string[]>(() => {
     const stored = defaults.defaultPlayerNames;
     const count = Math.max(2, stored.length || 3);
@@ -67,7 +72,7 @@ export function RemigioNew() {
         <section className="space-y-4">
           <div>
             <h2 className="heading">Reglas y precios</h2>
-            <p className="text-base text-muted-foreground">Pon 0 € en lo que no juguéis con dinero.</p>
+            <p className="text-base text-muted-foreground">{remembered ? 'Con los precios de vuestra última partida. ' : ''}Pon 0 € en lo que no juguéis con dinero.</p>
           </div>
           <div className="space-y-2">
             <Label htmlFor="name">Nombre de la partida</Label>
@@ -86,6 +91,7 @@ export function RemigioNew() {
                 onCommit={(n) => { if (n > 0) setTargetScore(n); }} />
             </div>
           </div>
+          <p className="text-sm text-muted-foreground">Al llegar a {targetScore} ya te reenganchas.</p>
           <div className="grid grid-cols-3 gap-3">
             <div className="space-y-2">
               <Label htmlFor="ppr">€ por ronda</Label>

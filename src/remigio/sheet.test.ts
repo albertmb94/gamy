@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { applyRound, buildSheet, createSession, editLastRound, getAccount, getBalance, targetIsOver } from './engine';
+import {
+  applyRound, buildSheet, createSession, editLastRound, getAccount, getBalance, lastPrices, setPrices, settleUp, targetIsOver,
+} from './engine';
 import { remigioSeed } from './seed';
 import type { RemigioSession } from './types';
 
@@ -25,12 +27,13 @@ describe('buildSheet', () => {
     }
   });
 
-  it('recuerda con cuántos puntos se pasó quien se reengancha', () => {
+  it('marca el reenganche y lleva el saldo ronda a ronda', () => {
     const s = play(['Ana', 'Bruno', 'Carla'], [[0, 100, 40], [30, 60, 0]]);
     const [ana, bruno] = s.players;
     const [first, second] = buildSheet(s);
-    expect(first.cells[ana.id]).toEqual({ points: 0, total: 0, reentryFrom: undefined, won: true });
-    expect(second.cells[bruno.id]).toMatchObject({ points: 60, total: 40, reentryFrom: 160, won: false });
+    expect(first.cells[ana.id]).toEqual({ points: 0, total: 0, reentered: false, won: true, balance: 0.2 });
+    expect(second.cells[bruno.id]).toMatchObject({ points: 60, total: 40, reentered: true, won: false, balance: -0.2 });
+    expect(second.cells[ana.id].balance).toBe(0.1);
   });
 
   it('una partida sin rondas da una hoja vacía', () => {
@@ -71,7 +74,7 @@ describe('llegar justo al objetivo', () => {
     const s = old();
     const bruno = s.players[1].id;
     expect(targetIsOver(s)).toBe(false);
-    expect(buildSheet(s)[1].cells[bruno]).toMatchObject({ total: 150, reentryFrom: undefined });
+    expect(buildSheet(s)[1].cells[bruno]).toMatchObject({ total: 150, reentered: false });
     const again = editLastRound(s, s.players.map((p, i) => ({ playerId: p.id, points: rounds[1][i] })));
     expect(again.players[1]).toMatchObject({ current_score: 150, reentry_count: 0 });
     const more = applyRound(s, s.players.map((p, i) => ({ playerId: p.id, points: [5, 0, 5][i] })));
@@ -97,5 +100,46 @@ describe('getAccount', () => {
         expect(a.roundsWon + a.roundsLost + a.game + a.reentries).toBeCloseTo(getBalance(session, p.id), 6);
       }
     }
+  });
+});
+
+describe('precios y pagos', () => {
+  const rounds = [[0, 100, 40], [30, 60, 0], [0, 120, 120]];
+  const free = { round: 0, game: 0, reentry: 0 };
+  const prices = { round: 0.1, game: 1, reentry: 0.5 };
+
+  it('poner precios a una partida ya jugada da lo mismo que haberla jugado con ellos', () => {
+    const paid = play(['Ana', 'Bruno', 'Carla'], rounds);
+    const later = setPrices(setPrices(paid, free), prices);
+    expect(setPrices(paid, free).players.map((p) => getBalance(setPrices(paid, free), p.id))).toEqual([0, 0, 0]);
+    expect(later.players).toEqual(paid.players);
+    expect(later.winner_id).toBe(paid.winner_id);
+    expect(later.synced).toBe(false);
+    for (const p of paid.players) expect(getAccount(later, p.id)).toEqual(getAccount(paid, p.id));
+  });
+
+  it('las partidas históricas conservan sus cuentas al repetir sus propios precios', () => {
+    for (const s of remigioSeed) {
+      const same = setPrices(s, { round: s.price_per_round, game: s.price_per_game, reentry: s.price_per_reentry });
+      for (const p of s.players) expect(getBalance(same, p.id)).toBe(getBalance(s, p.id));
+    }
+  });
+
+  it('los pagos finales dejan a todos en paz', () => {
+    for (const s of [play(['Ana', 'Bruno', 'Carla'], rounds), ...remigioSeed]) {
+      const transfers = settleUp(s);
+      expect(transfers.length).toBeLessThan(s.players.length);
+      for (const p of s.players) {
+        const net = transfers.reduce((sum, t) => sum + (t.to === p.id ? t.amount : 0) - (t.from === p.id ? t.amount : 0), 0);
+        expect(net).toBeCloseTo(getBalance(s, p.id), 6);
+      }
+    }
+  });
+
+  it('propone los precios de la última partida con dinero', () => {
+    const old = { ...play(['Ana', 'Bruno'], []), created_at: '2026-01-01T00:00:00Z' };
+    const newest = { ...setPrices(old, free), created_at: '2026-02-01T00:00:00Z' };
+    expect(lastPrices([newest, old])).toEqual(prices);
+    expect(lastPrices([newest])).toBeNull();
   });
 });

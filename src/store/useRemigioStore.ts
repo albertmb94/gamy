@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { RemigioSession } from '../remigio/types';
-import { applyRound, createSession, editLastRound, NewSessionConfig } from '../remigio/engine';
+import { applyRound, createSession, editLastRound, setPrices, NewSessionConfig, RemigioPrices } from '../remigio/engine';
 import {
   loadRemigioSessions,
   saveRemigioSession,
@@ -39,6 +39,7 @@ interface RemigioState {
   addRound: (sessionId: string, points: { playerId: string; points: number }[], winnerId?: string) => void;
   updateLastRound: (sessionId: string, points: { playerId: string; points: number }[], winnerId?: string) => void;
   setStatus: (sessionId: string, status: RemigioSession['status']) => void;
+  setPrices: (sessionId: string, prices: RemigioPrices) => void;
   remove: (id: string) => void;
 }
 
@@ -224,6 +225,14 @@ export const useRemigioStore = create<RemigioState>()((set, get) => {
         return { sessions };
       });
       if (updated) persistAndPush(updated);
+    },
+
+    setPrices: (sessionId, prices) => {
+      const session = get().sessions.find((s) => s.id === sessionId);
+      if (!session) return;
+      const updated = setPrices(session, prices);
+      set((s) => ({ sessions: s.sessions.map((x) => (x.id === sessionId ? updated : x)) }));
+      persistAndPush(updated);
     },
 
     remove: (id) => {
