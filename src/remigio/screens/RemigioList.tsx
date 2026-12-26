@@ -34,7 +34,7 @@ export function RemigioList() {
   const finished = sessions.filter((s) => s.status === 'finished');
 
   return (
-    <div className="space-y-6 pb-8">
+    <div className="space-y-6 pb-[calc(7rem+env(safe-area-inset-bottom))]">
       <PageHeader
         title="Remigio"
         subtitle={plural(sessions.length, 'partida', 'partidas')}
