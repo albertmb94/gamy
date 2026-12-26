@@ -49,7 +49,8 @@ export function RemigioSession({ sessionId }: { sessionId: string }) {
 
   // En una partida larga, lo que importa es la última ronda.
   useEffect(() => {
-    if (playing && !entry) endRef.current?.scrollIntoView({ block: 'nearest', behavior: 'auto' });
+    const main = endRef.current?.closest('main');
+    if (playing && !entry) main?.scrollTo({ top: main.scrollHeight });
   }, [playing, entry, sheet.length]);
 
   if (!session) {

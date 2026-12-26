@@ -21,9 +21,10 @@ const SIDE_BY_SIDE = 104;
  */
 export function useSheetLayout(players: number) {
   const { width, height } = useViewport();
-  const wide = width >= 900 && height >= 600;
+  const wide = width >= 900 && height >= 500;
   const sheet = Math.min(width - PAGE_MARGIN, MAX_WIDTH) - (wide ? PANEL_WIDTH : 0) - 28;
-  return { wide, height, beside: sheet / players >= SIDE_BY_SIDE };
+  // Tablets bajas: teclas más pequeñas y sin textos de apoyo.
+  return { wide, short: wide && height < 660, height, beside: sheet / players >= SIDE_BY_SIDE };
 }
 
 /**

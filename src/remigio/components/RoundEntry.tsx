@@ -8,6 +8,9 @@ import type { RemigioSession } from '../types';
 import { ReentryBadge, Sheet, SheetGutter, SheetLegend, useSheetLayout } from './Sheet';
 
 const MAX_DIGITS = 3;
+/** "Ana, Bruno y Carla"; ante i, "e": "Ana e Irene". */
+const listNames = (names: string[]): string =>
+  names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} ${/^h?[ií]/i.test(names[names.length - 1]) ? 'e' : 'y'} ${names[names.length - 1]}`;
 /** En móvil el teclado manda: se ven las rondas anteriores que quepan. */
 const visibleRounds = (height: number) => Math.min(6, Math.max(1, Math.floor((height - 690) / 70)));
 type Points = { playerId: string; points: number }[];
@@ -44,7 +47,7 @@ export function RoundEntry({
   onCancel?: () => void;
 }) {
   const playing = base.players.filter((p) => p.status === 'active');
-  const { wide, height, beside } = useSheetLayout(playing.length);
+  const { wide, short, height, beside } = useSheetLayout(playing.length);
   const [values, setValues] = useState(initial);
   const [current, setCurrent] = useState(playing[0]?.id ?? '');
   // Al entrar en una casilla ya escrita, la primera cifra la sustituye.
@@ -107,16 +110,19 @@ export function RoundEntry({
     return () => window.removeEventListener('keydown', listener);
   }, []);
 
-  const messages = (after?.players ?? [])
-    .filter((p) => p.reentry_count > (base.players.find((x) => x.id === p.id)?.reentry_count ?? 0))
-    .map((p) => `${p.guest_name} se reengancha con ${p.current_score}`);
+  // Todos los que se reenganchan a la vez vuelven con la misma puntuación.
+  const back = (after?.players ?? [])
+    .filter((p) => p.reentry_count > (base.players.find((x) => x.id === p.id)?.reentry_count ?? 0));
+  const messages = back.length > 0
+    ? [`${listNames(back.map((p) => p.guest_name))} se ${back.length === 1 ? 'reengancha' : 'reenganchan'} con ${back[0].current_score}`]
+    : [];
   if (after?.status === 'finished') {
     messages.push(`Con esta ronda gana ${after.players.find((p) => p.id === after.winner_id)?.guest_name} y termina la partida`);
   }
 
   const sheet = (
     <Sheet players={playing} rows={wide ? history : history.slice(-visibleRounds(height))} money={money} beside={beside} fill={wide} follow={showResult}
-      dense={wide ? history.length * 72 > height - 332 : !beside && playing.length > 6}>
+      dense={wide ? history.length * 72 > height - (short ? 290 : 332) : !beside && playing.length > 6}>
       <SheetGutter className={cn('flex-col items-stretch justify-start text-center text-foreground', wide && 'bottom-0 z-30')}>
         <span className={cn('flex shrink-0 items-center justify-center', beside ? 'h-[4.5rem]' : 'h-16')}>{base.rounds.length + 1}</span>
         {showResult && <span className="flex-1 border-t-4 border-foreground" />}
@@ -176,10 +182,10 @@ export function RoundEntry({
   const keypad = (
     <>
       <div className="grid grid-cols-3 gap-[7px]">
-        {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((d) => <Key key={d} onPress={() => type(d)}>{d}</Key>)}
-        <Key onPress={erase} label="Borrar" className="bg-transparent"><Delete className="mx-auto h-6 w-6" /></Key>
-        <Key onPress={() => type('0')}>0</Key>
-        <Key onPress={next} className="bg-marker text-base">Siguiente</Key>
+        {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((d) => <Key key={d} short={short} onPress={() => type(d)}>{d}</Key>)}
+        <Key short={short} onPress={erase} label="Borrar" className="bg-transparent"><Delete className="mx-auto h-6 w-6" /></Key>
+        <Key short={short} onPress={() => type('0')}>0</Key>
+        <Key short={short} onPress={next} className="bg-marker text-base">Siguiente</Key>
       </div>
       <button type="button" onClick={submit} className="btn btn-lg btn-primary mt-2.5 w-full">{submitLabel}</button>
     </>
@@ -192,7 +198,7 @@ export function RoundEntry({
         <div className="flex min-h-0 flex-1 gap-[1.625rem]">
           <div className="flex min-w-0 flex-1 flex-col justify-between">
             {sheet}
-            <SheetLegend money={money} />
+            {!short && <SheetLegend money={money} />}
           </div>
           <div className="no-scrollbar flex w-[17.625rem] shrink-0 flex-col gap-3 overflow-y-auto">
             <div>
@@ -200,7 +206,7 @@ export function RoundEntry({
               <p className="text-sm text-muted-foreground">Deja en blanco a quien cierra</p>
             </div>
             {notices}
-            {!error && messages.length === 0 && note}
+            {!short && !error && messages.length === 0 && note}
             <div className="mt-auto">
               {keypad}
               {onCancel && <button type="button" onClick={onCancel} className="btn mt-1 w-full">Cancelar</button>}
@@ -225,10 +231,10 @@ export function RoundEntry({
   );
 }
 
-function Key({ onPress, label, className, children }: { onPress: () => void; label?: string; className?: string; children: ReactNode }) {
+function Key({ onPress, label, short, className, children }: { onPress: () => void; label?: string; short: boolean; className?: string; children: ReactNode }) {
   return (
     <button type="button" onClick={onPress} aria-label={label}
-      className={cn('h-[3.125rem] rounded-full bg-secondary text-2xl font-bold active:scale-[0.97]', className)}>
+      className={cn('rounded-full bg-secondary text-2xl font-bold active:scale-[0.97]', short ? 'h-11' : 'h-[3.125rem]', className)}>
       {children}
     </button>
   );

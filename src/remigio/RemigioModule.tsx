@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 import { BottomNav } from '../components/BottomNav';
 import { cn } from '../utils/cn';
 import { useRemigioStore } from '../store/useRemigioStore';
@@ -11,8 +11,9 @@ export function RemigioModule() {
   const { open, screen, activeSessionId } = useRemigioStore();
   const mainRef = useRef<HTMLElement>(null);
 
-  // Al cambiar de pantalla dentro del módulo, el scroll vuelve arriba.
-  useEffect(() => {
+  // Al cambiar de pantalla dentro del módulo, el scroll vuelve arriba. En
+  // layout, para que la partida pueda bajar después a su última ronda.
+  useLayoutEffect(() => {
     mainRef.current?.scrollTo({ top: 0, behavior: 'auto' });
   }, [screen, activeSessionId]);
 
