@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { RemigioSession } from '../remigio/types';
-import { applyRound, createSession, editLastRound, setPrices, NewSessionConfig, RemigioPrices } from '../remigio/engine';
+import { applyRound, createSession, editLastRound, setPrices, withTargetOver, NewSessionConfig, RemigioPrices } from '../remigio/engine';
 import {
   loadRemigioSessions,
   saveRemigioSession,
@@ -40,6 +40,8 @@ interface RemigioState {
   updateLastRound: (sessionId: string, points: { playerId: string; points: number }[], winnerId?: string) => void;
   setStatus: (sessionId: string, status: RemigioSession['status']) => void;
   setPrices: (sessionId: string, prices: RemigioPrices) => void;
+  /** Rehace una partida antigua contando el objetivo exacto como reenganche. */
+  applyTargetRule: (sessionId: string) => void;
   remove: (id: string) => void;
 }
 
@@ -231,6 +233,14 @@ export const useRemigioStore = create<RemigioState>()((set, get) => {
       const session = get().sessions.find((s) => s.id === sessionId);
       if (!session) return;
       const updated = setPrices(session, prices);
+      set((s) => ({ sessions: s.sessions.map((x) => (x.id === sessionId ? updated : x)) }));
+      persistAndPush(updated);
+    },
+
+    applyTargetRule: (sessionId) => {
+      const session = get().sessions.find((s) => s.id === sessionId);
+      const updated = session && withTargetOver(session);
+      if (!updated) return;
       set((s) => ({ sessions: s.sessions.map((x) => (x.id === sessionId ? updated : x)) }));
       persistAndPush(updated);
     },

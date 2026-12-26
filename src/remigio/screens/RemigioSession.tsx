@@ -6,7 +6,7 @@ import { PageHeader } from '../../components/PageHeader';
 import { EmptyState } from '../../components/EmptyState';
 import { useRemigioStore } from '../../store/useRemigioStore';
 import { plural, price } from '../../utils/format';
-import { buildSheet, lastPrices, playsForMoney, replaySession, sessionPhase } from '../engine';
+import { buildSheet, lastPrices, playsForMoney, replaySession, sessionPhase, withTargetOver } from '../engine';
 import type { RemigioSession as Session } from '../types';
 import { PaymentsList, PaymentsTable, PendingNote, RoundStrip, Transfers } from '../components/Summary';
 import { PricesDialog } from '../components/PricesDialog';
@@ -29,13 +29,14 @@ function rules(s: Session): string {
 }
 
 export function RemigioSession({ sessionId }: { sessionId: string }) {
-  const { sessions, setStatus, setPrices, remove, goList, goNew, addRound, updateLastRound } = useRemigioStore();
+  const { sessions, setStatus, setPrices, applyTargetRule, remove, goList, goNew, addRound, updateLastRound } = useRemigioStore();
   const session = sessions.find((s) => s.id === sessionId);
   const [entry, setEntry] = useState<'add' | 'correct' | null>(null);
   /** Partida terminada: la hoja, en vez del resumen de pagos. */
   const [showSheet, setShowSheet] = useState(false);
   const [menu, setMenu] = useState(false);
   const [editPrices, setEditPrices] = useState(false);
+  const [confirmRule, setConfirmRule] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
   const { wide, beside } = useSheetLayout(session?.players.length ?? 2);
@@ -45,6 +46,7 @@ export function RemigioSession({ sessionId }: { sessionId: string }) {
     () => (session && entry === 'correct' ? replaySession(session, session.rounds.slice(0, -1)) : null),
     [session, entry],
   );
+  const oldRule = useMemo(() => !!session && withTargetOver(session) !== null, [session]);
   const playing = !!session && sessionPhase(session) !== 'finished';
 
   // En una partida larga, lo que importa es la última ronda.
@@ -195,6 +197,9 @@ export function RemigioSession({ sessionId }: { sessionId: string }) {
               <button onClick={close(() => setEntry('correct'))} className="btn btn-lg btn-secondary w-full">Corregir ronda {last.round_number}</button>
             )}
             <button onClick={close(() => setEditPrices(true))} className="btn btn-lg btn-secondary w-full">{money ? 'Cambiar precios' : 'Poner precios'}</button>
+            {oldRule && (
+              <button onClick={close(() => setConfirmRule(true))} className="btn btn-lg btn-secondary w-full">Contar {session.target_score} como reenganche</button>
+            )}
             {phase === 'in_progress' && (
               <button onClick={close(() => { setEntry(null); setStatus(session.id, 'paused'); })} className="btn btn-lg btn-secondary w-full">Pausar partida</button>
             )}
@@ -212,6 +217,15 @@ export function RemigioSession({ sessionId }: { sessionId: string }) {
           onClose={() => setEditPrices(false)}
         />
       )}
+
+      <ConfirmDialog
+        open={confirmRule}
+        title={`Contar ${session.target_score} como reenganche`}
+        description={`Esta partida es de cuando solo contaba pasar de ${session.target_score}. Se rehacen puntos, reenganches y saldos; lo apuntado en cada ronda no cambia.`}
+        confirmText="Recalcular"
+        onConfirm={() => { setConfirmRule(false); setEntry(null); applyTargetRule(session.id); }}
+        onCancel={() => setConfirmRule(false)}
+      />
 
       <ConfirmDialog
         open={confirmDelete}

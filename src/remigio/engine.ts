@@ -311,6 +311,18 @@ function replayRound(session: RemigioSession, round: RemigioSession['rounds'][nu
   );
 }
 
+/**
+ * Pasa una partida antigua a la regla de la casa (llegar justo al objetivo ya
+ * es reenganche) repitiendo sus rondas. `null` si ya la sigue, o si con ella
+ * la partida habría acabado antes y se perderían rondas jugadas.
+ */
+export function withTargetOver(prev: RemigioSession): RemigioSession | null {
+  if (targetIsOver(prev)) return null;
+  const next = replaySession({ ...prev, target_is_over: true }, prev.rounds);
+  if (next.rounds.length !== prev.rounds.length || (prev.status === 'finished') !== (next.status === 'finished')) return null;
+  return next.status === 'finished' ? next : { ...next, status: prev.status };
+}
+
 export interface SheetCell {
   points: number;
   /** Acumulado tras la ronda (ya corregido si hubo reenganche). */

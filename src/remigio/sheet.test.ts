@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  applyRound, buildSheet, createSession, editLastRound, getAccount, getBalance, lastPrices, setPrices, settleUp, targetIsOver,
+  applyRound, buildSheet, createSession, editLastRound, getAccount, getBalance, lastPrices, setPrices, settleUp, targetIsOver, withTargetOver,
 } from './engine';
 import { remigioSeed } from './seed';
 import type { RemigioSession } from './types';
@@ -80,6 +80,24 @@ describe('llegar justo al objetivo', () => {
     const more = applyRound(s, s.players.map((p, i) => ({ playerId: p.id, points: [5, 0, 5][i] })));
     expect(more.target_is_over).toBe(false);
     expect(buildSheet(more).at(-1)!.cells[bruno].total).toBe(more.players[1].current_score);
+  });
+
+  it('una partida antigua se puede pasar a la regla nueva sin perder rondas', () => {
+    const s = { ...old(), status: 'paused' as const };
+    const next = withTargetOver(s)!;
+    expect(next.players[1]).toMatchObject({ current_score: 40, reentry_count: 1 });
+    expect(next).toMatchObject({ id: s.id, status: 'paused', target_is_over: true, synced: false, created_at: s.created_at });
+    expect(next.rounds.map((r) => [r.id, r.winner_id, r.completed_at])).toEqual(s.rounds.map((r) => [r.id, r.winner_id, r.completed_at]));
+    expect(next.rounds.map((r) => r.scores.map((x) => x.points))).toEqual(rounds);
+    for (const p of s.players) expect(getBalance(next, p.id)).toBe(getBalance(s, p.id));
+    expect(withTargetOver(next)).toBeNull();
+  });
+
+  it('no la ofrece si la partida habría terminado antes', () => {
+    let s: RemigioSession = { ...play(['Ana', 'Bruno'], []), target_is_over: false };
+    for (const r of [[0, 150], [10, 0]]) s = applyRound(s, s.players.map((p, i) => ({ playerId: p.id, points: r[i] })));
+    expect(s.rounds).toHaveLength(2);
+    expect(withTargetOver(s)).toBeNull();
   });
 
   it('una partida antigua sin ningún 150 sigue ya con la regla nueva', () => {
