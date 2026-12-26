@@ -10,6 +10,12 @@ describe('coverUrls', () => {
     expect(coverUrls({ name: ' ravensburger  POKÉMON puzzle (1000 piezas) ' })).toEqual(['/images/covers/puzzle-1000.svg']);
     expect(coverUrls({ name: 'Otro juego' })).toEqual([]);
   });
+  it('7 Wonders no usa la imagen de Duel, pero sí otra que se le ponga', () => {
+    const duel = '/images/7wonders-duel.jpg';
+    expect(coverUrls({ name: '7 Wonders', imageUrl: duel })).toEqual(['/images/covers/7-wonders.svg']);
+    expect(coverUrls({ name: '7 Wonders Duel', imageUrl: duel })).toEqual([duel]);
+    expect(coverUrls({ name: '7 Wonders', imageUrl: '/mia.jpg' })[0]).toBe('/mia.jpg');
+  });
   it('todas las tapas existen en public', () => {
     for (const file of Object.values(DRAWN_COVERS)) expect(existsSync(`public/images/covers/${file}.svg`), file).toBe(true);
   });
