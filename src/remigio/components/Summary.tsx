@@ -8,7 +8,6 @@ const LINES: [keyof RemigioAccount, string][] = [
   ['roundsWon', 'Rondas ganadas'],
   ['roundsLost', 'Rondas perdidas'],
   ['game', 'Partida'],
-  ['reentries', 'Reenganches'],
 ];
 
 const nameOf = (s: RemigioSession, id?: string) => s.players.find((p) => p.id === id)?.guest_name ?? '';
@@ -60,7 +59,6 @@ export function PaymentsList({ session }: { session: RemigioSession }) {
         const parts: [string, number][] = [
           ['Rondas', Math.round((account.roundsWon + account.roundsLost) * 100) / 100 || 0],
           ['Partida', account.game],
-          ['Reeng.', account.reentries],
         ];
         return (
           <li key={player.id} className="flex items-center justify-between gap-2 border-t border-border py-2">

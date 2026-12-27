@@ -441,8 +441,8 @@ export function settleUp(session: RemigioSession): RemigioTransfer[] {
 export interface RemigioAccount {
   roundsWon: number;
   roundsLost: number;
+  /** Lo que se paga al terminar: la partida más los reenganches. */
   game: number;
-  reentries: number;
   total: number;
 }
 
@@ -458,8 +458,7 @@ export function getAccount(session: RemigioSession, playerId: string): RemigioAc
   return {
     roundsWon: net((t) => t.type === 'round_payment' && t.recipient_id === playerId),
     roundsLost: net((t) => t.type === 'round_payment' && t.recipient_id !== playerId),
-    game: net((t) => t.type === 'game_payment'),
-    reentries: net((t) => t.type === 'reentry_payment'),
+    game: net((t) => t.type !== 'round_payment'),
     total: getBalance(session, playerId),
   };
 }

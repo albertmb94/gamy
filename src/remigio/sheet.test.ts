@@ -115,9 +115,17 @@ describe('getAccount', () => {
     for (const session of [finished, ...remigioSeed]) {
       for (const p of session.players) {
         const a = getAccount(session, p.id);
-        expect(a.roundsWon + a.roundsLost + a.game + a.reentries).toBeCloseTo(getBalance(session, p.id), 6);
+        expect(a.roundsWon + a.roundsLost + a.game).toBeCloseTo(getBalance(session, p.id), 6);
       }
     }
+  });
+});
+
+describe('pago de la partida', () => {
+  it('suma los reenganches a la partida', () => {
+    // Bruno se reengancha una vez y gana Ana: 1 € por cabeza más 0,50 €.
+    const s = play(['Ana', 'Bruno', 'Carla'], [[0, 100, 40], [30, 60, 0], [0, 120, 120]]);
+    expect(s.players.map((p) => getAccount(s, p.id).game)).toEqual([2.5, -1.5, -1]);
   });
 });
 
