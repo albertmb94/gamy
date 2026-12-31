@@ -441,12 +441,16 @@ export function settleUp(session: RemigioSession): RemigioTransfer[] {
 export interface RemigioAccount {
   roundsWon: number;
   roundsLost: number;
-  /** Lo que se paga al terminar: la partida más los reenganches. */
+  /** Lo que se paga al terminar: la última ronda, los reenganches y la partida. */
   game: number;
   total: number;
 }
 
-/** Desglose en euros de un jugador; `total` coincide con `getBalance`. */
+/**
+ * Desglose en euros de un jugador; las columnas suman `total`, que coincide con
+ * `getBalance`. Al terminar, la última ronda se cuenta en `game` y no en las de
+ * rondas, para no contarla dos veces.
+ */
 export function getAccount(session: RemigioSession, playerId: string): RemigioAccount {
   const net = (match: (t: RemigioTransaction) => boolean) =>
     cents(
@@ -455,10 +459,13 @@ export function getAccount(session: RemigioSession, playerId: string): RemigioAc
         return t.game_player_id === playerId ? sum - (t.amount || 0) : sum;
       }, 0),
     );
+  const closing = session.status === 'finished' ? lastRound(session)?.round_number : undefined;
+  const isRound = (t: RemigioTransaction) =>
+    t.type === 'round_payment' && (closing === undefined || t.round_number !== closing);
   return {
-    roundsWon: net((t) => t.type === 'round_payment' && t.recipient_id === playerId),
-    roundsLost: net((t) => t.type === 'round_payment' && t.recipient_id !== playerId),
-    game: net((t) => t.type !== 'round_payment'),
+    roundsWon: net((t) => isRound(t) && t.recipient_id === playerId),
+    roundsLost: net((t) => isRound(t) && t.recipient_id !== playerId),
+    game: net((t) => !isRound(t)),
     total: getBalance(session, playerId),
   };
 }

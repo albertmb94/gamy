@@ -122,10 +122,41 @@ describe('getAccount', () => {
 });
 
 describe('pago de la partida', () => {
-  it('suma los reenganches a la partida', () => {
-    // Bruno se reengancha una vez y gana Ana: 1 € por cabeza más 0,50 €.
-    const s = play(['Ana', 'Bruno', 'Carla'], [[0, 100, 40], [30, 60, 0], [0, 120, 120]]);
-    expect(s.players.map((p) => getAccount(s, p.id).game)).toEqual([2.5, -1.5, -1]);
+  const rounds = [[0, 100, 40], [30, 60, 0], [0, 120, 120]];
+
+  it('suma la última ronda y los reenganches a la partida', () => {
+    // Bruno se reengancha una vez y gana Ana: 1 € por cabeza, 0,50 € y 0,10 € de la última ronda.
+    const s = play(['Ana', 'Bruno', 'Carla'], rounds);
+    expect(s.players.map((p) => getAccount(s, p.id))).toEqual([
+      { roundsWon: 0.2, roundsLost: -0.1, game: 2.7, total: 2.8 },
+      { roundsWon: 0, roundsLost: -0.2, game: -1.6, total: -1.8 },
+      { roundsWon: 0.2, roundsLost: -0.1, game: -1.1, total: -1 },
+    ]);
+  });
+
+  it('con todo a 10 céntimos, tres reenganches son 50 céntimos de partida', () => {
+    const played = play(['Ana', 'Bruno', 'Carla'], [[0, 150, 0], [0, 150, 0], [0, 150, 0], [0, 150, 150]]);
+    const s = setPrices(played, { round: 0.1, game: 0.1, reentry: 0.1 });
+    expect(s.status).toBe('finished');
+    expect(s.players[1].reentry_count).toBe(3);
+    expect(getAccount(s, s.players[1].id)).toEqual({ roundsWon: 0, roundsLost: -0.3, game: -0.5, total: -0.8 });
+  });
+
+  it('en una partida en curso la última ronda sigue siendo una ronda más', () => {
+    const s = play(['Ana', 'Bruno', 'Carla'], rounds.slice(0, 2));
+    expect(s.players.map((p) => getAccount(s, p.id).game)).toEqual([0, 0, 0]);
+  });
+
+  it('las partidas históricas ya cerradas también cuentan su última ronda en la partida', () => {
+    for (const s of remigioSeed.filter((x) => x.status === 'finished')) {
+      const last = Math.max(...s.rounds.map((r) => r.round_number));
+      const paid = s.transactions.filter((t) => t.type === 'round_payment' && t.round_number === last);
+      expect(paid.length).toBeGreaterThan(0);
+      for (const t of paid) {
+        const own = s.transactions.filter((x) => x.game_player_id === t.game_player_id && (x.type !== 'round_payment' || x === t));
+        expect(getAccount(s, t.game_player_id).game).toBeCloseTo(-own.reduce((sum, x) => sum + x.amount, 0), 6);
+      }
+    }
   });
 });
 
